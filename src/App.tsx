@@ -1,0 +1,91 @@
+import { useCallback, useEffect, useState } from 'react'
+import { BottomNav } from './components/BottomNav'
+import { TopAppBar } from './components/TopAppBar'
+import { DrawingView } from './features/drawing/DrawingView'
+import { JapaneseView } from './features/japanese/JapaneseView'
+import { JournalingView } from './features/journaling/JournalingView'
+import { ReadingView } from './features/reading/ReadingView'
+import {
+  refreshAllTimerStatusesFromClock,
+  useTimerStatuses,
+} from './hooks/timerStatusStore'
+import { useTheme } from './hooks/useTheme'
+import { useTodayKey } from './hooks/useTodayKey'
+import type { TabId } from './types/app'
+import { STORAGE_KEYS, readStorageString, writeStorageString } from './utils/storage'
+
+function loadInitialTab(): TabId {
+  const saved = readStorageString(STORAGE_KEYS.activeTab)
+  if (
+    saved === 'japanese' ||
+    saved === 'reading' ||
+    saved === 'drawing' ||
+    saved === 'journaling'
+  ) {
+    return saved
+  }
+  return 'japanese'
+}
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>(loadInitialTab)
+  const todayKey = useTodayKey()
+  const { theme, toggleTheme } = useTheme()
+  const timerStatuses = useTimerStatuses()
+
+  const handleSelectTab = useCallback((tab: TabId) => {
+    setActiveTab(tab)
+    writeStorageString(STORAGE_KEYS.activeTab, tab)
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }, [])
+
+  // Keep navigation badges accurate if a countdown on an inactive tab finished while asleep.
+  useEffect(() => {
+    const handleWake = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAllTimerStatusesFromClock()
+      }
+    }
+    document.addEventListener('visibilitychange', handleWake)
+    window.addEventListener('focus', handleWake)
+    window.addEventListener('pageshow', handleWake)
+    return () => {
+      document.removeEventListener('visibilitychange', handleWake)
+      window.removeEventListener('focus', handleWake)
+      window.removeEventListener('pageshow', handleWake)
+    }
+  }, [])
+
+  return (
+    <div className="min-h-[100dvh] bg-surface text-on-surface">
+      <TopAppBar
+        activeTab={activeTab}
+        todayKey={todayKey}
+        theme={theme}
+        timerStatuses={timerStatuses}
+        onToggleTheme={toggleTheme}
+        onSelectTab={handleSelectTab}
+      />
+
+      <main className="mx-auto w-full max-w-lg px-4 pb-28 pt-4">
+        {activeTab === 'japanese' && <JapaneseView todayKey={todayKey} />}
+        {activeTab === 'reading' && <ReadingView todayKey={todayKey} />}
+        {activeTab === 'drawing' && (
+          <DrawingView
+            todayKey={todayKey}
+            drawingTimerStatus={timerStatuses.drawing}
+          />
+        )}
+        {activeTab === 'journaling' && <JournalingView todayKey={todayKey} />}
+      </main>
+
+      <BottomNav
+        activeTab={activeTab}
+        timerStatuses={timerStatuses}
+        onSelectTab={handleSelectTab}
+      />
+    </div>
+  )
+}
+
+export default App

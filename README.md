@@ -1,0 +1,28 @@
+# Hibi — Offline-First Daily Habit PWA
+
+A lightweight, strictly offline Progressive Web App built with React, TypeScript, and Tailwind CSS using a calm Material 3-inspired mobile-first interface.
+
+## Features
+
+- **4 Dedicated Sections (Fixed Bottom Navigation)**:
+  - **Japanese Study**: Session timer (stopwatch & countdown), grouped session log with optional manual entry, and daily streak tracker.
+  - **Reading**: Session timer (stopwatch & countdown), grouped session log with optional manual entry, and daily streak tracker.
+  - **Drawing Boxes**: Daily consistency tracker focused on the Drawing Boxes streak, one-tap daily check-in, history calendar, and a collapsible optional session timer.
+  - **Journaling**: Minimal daily check-in toggle, current/best/total streak stats, and a monthly history calendar (no text editor).
+- **Accurate Background & Sleep Timers**: Persists `Date.now()` start and target epoch timestamps in `localStorage` and recalculates immediately on render, `visibilitychange`, `focus`, and `pageshow`.
+- **100% Offline & Local**: All icons and assets are bundled locally with a Web App Manifest (`manifest.json`) and a build-generated cache-first Service Worker (`sw.js`). No CDNs, external fonts, accounts, or runtime network requests.
+- **Mobile Performance**: Tonal Material 3 light & AMOLED-friendly dark themes with no `backdrop-filter` blurs, no heavy animations, no complex shadows, and isolated timer ticks.
+
+## Development & Production Build
+
+```bash
+npm install
+npm run dev      # Local development server
+npm run lint     # Run oxlint
+npm run build    # Type-check and build offline-ready dist/ bundle with precached sw.js
+npm run preview  # Serve production build locally
+```
+
+## Installing on Android
+
+Serve the built `dist/` folder over HTTPS (or `localhost` via USB port forwarding) and choose **Install app** / **Add to Home screen** in Chrome or another PWA-capable browser. Once opened once, all assets are cached locally for full offline use.
