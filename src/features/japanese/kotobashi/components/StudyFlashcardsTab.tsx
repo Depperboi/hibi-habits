@@ -68,6 +68,7 @@ export const StudyFlashcardsTab = memo(function StudyFlashcardsTab({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [decksExpanded, setDecksExpanded] = useState(false)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const lastSwipeAtRef = useRef<number>(0)
   const lastAutoSpokenRef = useRef<string | null>(null)
 
   const deckKey = state.session.deckKey || state.prefs.deck || 'daily'
@@ -239,10 +240,23 @@ export const StudyFlashcardsTab = memo(function StudyFlashcardsTab({
     const dx = t.clientX - start.x
     const dy = t.clientY - start.y
     if (Math.abs(dx) > 60 && Math.abs(dy) < 40) {
+      lastSwipeAtRef.current = Date.now()
       if (dx < 0) navigateRelative(1)
       else navigateRelative(-1)
     }
   }
+
+  const handleCardClick = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (Date.now() - lastSwipeAtRef.current < 350) return
+      const target = e.target as HTMLElement | null
+      if (target?.closest('button, a, input, select, textarea, [data-no-flip]')) return
+      const selection = window.getSelection?.()
+      if (selection && selection.toString().length > 0) return
+      setFlipped(!isFlipped)
+    },
+    [isFlipped, setFlipped],
+  )
 
   const deckMeta = currentCard ? dataset.deckMap[currentCard.deck] : null
   const currentSrs = currentCard ? state.srs[String(currentCard.id)] : undefined
@@ -474,22 +488,25 @@ export const StudyFlashcardsTab = memo(function StudyFlashcardsTab({
           {/* Tactile Flashcard */}
           <article
             id="kotobashi-flashcard"
+            onClick={handleCardClick}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
-            className="rounded-m3-xl border border-outline-variant/50 bg-surface-container p-5"
+            onKeyDown={(e) => {
+              if (e.target === e.currentTarget && e.key === 'Enter') {
+                setFlipped(!isFlipped)
+              }
+            }}
+            tabIndex={0}
+            aria-label={
+              isFlipped
+                ? 'Ön yüze dönmek için karta dokun'
+                : 'Cevabı göstermek için karta dokun'
+            }
+            className="cursor-pointer rounded-m3-xl border border-outline-variant/50 bg-surface-container p-5 focus:outline-none focus:ring-2 focus:ring-primary/40"
           >
             {!isFlipped ? (
               /* FRONT FACE */
-              <div
-                onClick={() => setFlipped(true)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') setFlipped(true)
-                }}
-                aria-label="Cevabı göstermek için karta dokun"
-                className="flex min-h-[300px] cursor-pointer flex-col justify-between select-none"
-              >
+              <div className="flex min-h-[300px] flex-col justify-between select-none">
                 {/* Top Meta Row */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -515,10 +532,7 @@ export const StudyFlashcardsTab = memo(function StudyFlashcardsTab({
                     </span>
                   </div>
 
-                  <div
-                    className="flex shrink-0 items-center gap-1"
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       id="kotobashi-speak-front"
                       type="button"
@@ -602,10 +616,7 @@ export const StudyFlashcardsTab = memo(function StudyFlashcardsTab({
                       </span>
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          handleSpeak(currentCard.kana, 0.94)
-                        }}
+                        onClick={() => handleSpeak(currentCard.kana, 0.94)}
                         className="flex h-20 w-20 items-center justify-center rounded-full bg-primary text-on-primary active:opacity-90"
                         aria-label="Kelimeyi dinle"
                       >
@@ -675,14 +686,6 @@ export const StudyFlashcardsTab = memo(function StudyFlashcardsTab({
                       aria-label={isStarred ? 'Yıldızı kaldır' : 'Yıldızla'}
                     >
                       <StarIcon size={17} filled={isStarred} />
-                    </button>
-                    <button
-                      id="kotobashi-unflip"
-                      type="button"
-                      onClick={() => setFlipped(false)}
-                      className="inline-flex h-9 items-center rounded-full bg-surface-lowest px-2.5 text-xs font-semibold text-on-surface-variant active:bg-surface-high"
-                    >
-                      Ön yüz
                     </button>
                   </div>
                 </div>
@@ -788,6 +791,16 @@ export const StudyFlashcardsTab = memo(function StudyFlashcardsTab({
                     })}
                   </div>
                 )}
+
+                {/* Back Footer Hint */}
+                <div className="flex items-center justify-between gap-2 border-t border-outline-variant/40 pt-3 text-[11px] text-on-surface-variant">
+                  <span className="truncate">
+                    {deckMeta
+                      ? `${String(deckMeta.id).padStart(2, '0')} · ${deckMeta.title}`
+                      : `Deste ${currentCard.deck}`}
+                  </span>
+                  <span className="shrink-0 font-medium text-primary">Ön yüz için dokun</span>
+                </div>
               </div>
             )}
           </article>
