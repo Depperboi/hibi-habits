@@ -5,12 +5,12 @@ A lightweight, strictly offline Progressive Web App built with React, TypeScript
 ## Features
 
 - **4 Dedicated Sections (Fixed Bottom Navigation)**:
-  - **Japanese Study**: Session timer (stopwatch & countdown), grouped session log with optional manual entry, and daily streak tracker.
+  - **Japanese Study**: Session timer (stopwatch & countdown), grouped session log with optional manual entry, daily streak tracker, and the built-in **Kotobashi 3000** offline Turkish ↔ Japanese flashcard studio (3,000 words across 30 decks, 4-rating SRS with sleep-safe card/queue persistence, Speed Quiz, TR–JP Bridge Lab, 3000-word dictionary with Kanji Network, and Anki/CSV/JSON backup & export).
   - **Reading**: Session timer (stopwatch & countdown), grouped session log with optional manual entry, and daily streak tracker.
   - **Drawing Boxes**: Daily consistency tracker focused on the Drawing Boxes streak, one-tap daily check-in, history calendar, and a collapsible optional session timer.
   - **Journaling**: Minimal daily check-in toggle, current/best/total streak stats, and a monthly history calendar (no text editor).
 - **Accurate Background & Sleep Timers**: Persists `Date.now()` start and target epoch timestamps in `localStorage` and recalculates immediately on render, `visibilitychange`, `focus`, and `pageshow`.
-- **100% Offline & Local**: All icons and assets are bundled locally with a Web App Manifest (`manifest.json`) and a build-generated cache-first Service Worker (`sw.js`). No CDNs, external fonts, accounts, or runtime network requests.
+- **100% Offline & Local**: All icons, assets, and the 3,000-word Kotobashi dataset are bundled locally with a Web App Manifest (`manifest.json`) and a build-generated cache-first Service Worker (`sw.js`). No CDNs, external fonts, accounts, or runtime network requests.
 - **Mobile Performance**: Tonal Material 3 light & AMOLED-friendly dark themes with no `backdrop-filter` blurs, no heavy animations, no complex shadows, and isolated timer ticks.
 
 ## Development & Production Build

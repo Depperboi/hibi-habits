@@ -6,6 +6,8 @@ import { isValidDateKey } from './date'
 export const STORAGE_KEYS = {
   theme: 'hibi_theme_v1',
   activeTab: 'hibi_tab_v1',
+  japaneseSubTab: 'hibi_japanese_subtab_v1',
+  kotobashiState: 'hibi_kotobashi_v1',
   japaneseSessions: 'hibi_sessions_japanese_v1',
   readingSessions: 'hibi_sessions_reading_v1',
   drawingData: 'hibi_drawing_v1',

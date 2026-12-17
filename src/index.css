@@ -91,3 +91,32 @@
 .safe-pt {
   padding-top: env(safe-area-inset-top, 0px);
 }
+
+.jp-font {
+  font-family: 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', system-ui, sans-serif;
+}
+
+ruby {
+  ruby-position: over;
+}
+
+ruby rt {
+  font-size: 0.42em;
+  color: rgb(var(--m3-on-surface-variant));
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.hide-furigana ruby rt {
+  display: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
