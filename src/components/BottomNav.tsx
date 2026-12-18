@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import type { TimerStatusMap } from '../hooks/timerStatusStore'
 import type { TabId, TimedHabitId } from '../types/app'
-import { DrawingBoxIcon, JapaneseIcon, JournalingIcon, ReadingIcon } from './Icons'
+import { DrawingIcon, JapaneseIcon, JournalingIcon, ReadingIcon } from './Icons'
 
 interface BottomNavProps {
   activeTab: TabId
@@ -29,7 +29,7 @@ function renderIcon(id: TabId, filled: boolean) {
     case 'reading':
       return <ReadingIcon size={22} filled={filled} />
     case 'drawing':
-      return <DrawingBoxIcon size={22} filled={filled} />
+      return <DrawingIcon size={22} filled={filled} />
     case 'journaling':
       return <JournalingIcon size={22} filled={filled} />
   }

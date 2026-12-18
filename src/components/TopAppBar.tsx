@@ -8,7 +8,7 @@ import { MoonIcon, SunIcon, TimerIcon } from './Icons'
 const SECTION_TITLES: Record<TabId, string> = {
   japanese: 'Japanese Study',
   reading: 'Reading',
-  drawing: 'Drawing Boxes',
+  drawing: 'Drawing',
   journaling: 'Journaling',
 }
 

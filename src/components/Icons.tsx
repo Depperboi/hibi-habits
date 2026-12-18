@@ -80,7 +80,7 @@ export function ReadingIcon({ size = 24, filled = false, className, ...props }: 
   )
 }
 
-export function DrawingBoxIcon({ size = 24, filled = false, className, ...props }: IconProps) {
+export function DrawingIcon({ size = 24, filled = false, className, ...props }: IconProps) {
   return (
     <svg
       width={size}
@@ -94,25 +94,39 @@ export function DrawingBoxIcon({ size = 24, filled = false, className, ...props 
       {filled ? (
         <>
           <path
-            d="M12 2.75 20 7.25v9.5l-8 4.5-8-4.5v-9.5l8-4.5Z"
+            d="M16.86 3.49a2.1 2.1 0 0 1 2.97 0l.68.68a2.1 2.1 0 0 1 0 2.97L9.35 18.3a2 2 0 0 1-.88.51l-3.82 1.09a.75.75 0 0 1-.92-.92l1.09-3.82a2 2 0 0 1 .51-.88L16.86 3.49Z"
             fill="currentColor"
           />
           <path
-            d="M4.5 7.5 12 11.75l7.5-4.25M12 11.75v9"
+            d="m14.4 5.95 3.65 3.65"
             stroke="rgb(var(--m3-secondary-container))"
             strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <path
+            d="M13 20h7"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </>
+      ) : (
+        <>
+          <path
+            d="M16.86 3.64a1.9 1.9 0 0 1 2.69 0l.81.81a1.9 1.9 0 0 1 0 2.69L9.4 18.1a2 2 0 0 1-.88.5l-3.77 1.08a.55.55 0 0 1-.68-.68l1.08-3.77a2 2 0 0 1 .5-.88L16.86 3.64Z"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="m14.4 6.1 3.5 3.5M13 20h7"
+            stroke="currentColor"
+            strokeWidth="1.75"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         </>
-      ) : (
-        <path
-          d="M12 3 19.5 7.25v9.5L12 21l-7.5-4.25v-9.5L12 3Zm0 0v9m0 0 7.5-4.75M12 12 4.5 7.25M12 12v9"
-          stroke="currentColor"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
       )}
     </svg>
   )

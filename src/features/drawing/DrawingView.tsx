@@ -3,7 +3,7 @@ import { HistoryCalendar } from '../../components/HistoryCalendar'
 import {
   CheckIcon,
   ChevronDownIcon,
-  DrawingBoxIcon,
+  DrawingIcon,
   FlameIcon,
   TimerIcon,
 } from '../../components/Icons'
@@ -59,17 +59,17 @@ export const DrawingView = memo(function DrawingView({
 
   return (
     <div className="space-y-4">
-      {/* Primary focus: Drawing Boxes Streak & Daily Check-In */}
+      {/* Primary focus: Daily Drawing Streak & Check-In */}
       <section
-        aria-label="Drawing Boxes daily check-in"
+        aria-label="Daily drawing check-in"
         className="rounded-m3-xl border border-outline-variant/45 bg-surface-container p-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-1.5 text-on-surface-variant">
-              <DrawingBoxIcon size={17} />
+              <DrawingIcon size={17} />
               <span className="text-xs font-semibold uppercase tracking-wider">
-                Drawing Boxes Streak
+                Drawing Streak
               </span>
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
@@ -110,12 +110,27 @@ export const DrawingView = memo(function DrawingView({
           </div>
         </div>
 
+        <div className="mt-4 flex items-center justify-between gap-2">
+          <p className="text-base font-semibold text-on-surface">
+            {streak.completedToday ? 'Checked in for today' : 'Have you drawn today?'}
+          </p>
+          <span
+            className={`inline-flex shrink-0 items-center rounded-full px-3 py-1 text-xs font-semibold ${
+              streak.completedToday
+                ? 'bg-primary-container text-on-primary-container'
+                : 'bg-surface-high text-on-surface-variant'
+            }`}
+          >
+            {streak.completedToday ? 'Done' : 'Pending'}
+          </span>
+        </div>
+
         <button
           id="drawing-today-checkin"
           type="button"
           onClick={toggleToday}
           aria-pressed={streak.completedToday}
-          className={`mt-5 flex h-14 w-full items-center justify-center gap-2.5 rounded-full px-5 text-sm font-semibold active:opacity-90 ${
+          className={`mt-3.5 flex h-14 w-full items-center justify-center gap-2.5 rounded-full px-5 text-sm font-semibold active:opacity-90 ${
             streak.completedToday
               ? 'bg-primary-container text-on-primary-container'
               : 'bg-primary text-on-primary'
@@ -130,9 +145,7 @@ export const DrawingView = memo(function DrawingView({
           >
             {streak.completedToday && <CheckIcon size={15} />}
           </span>
-          <span>
-            {streak.completedToday ? "Today's Boxes Done" : "Check In — Today's Boxes"}
-          </span>
+          <span>{streak.completedToday ? 'Drew Today' : 'Yes, I Drew Today'}</span>
         </button>
 
         <div className="mt-4 flex items-center justify-between gap-1 border-t border-outline-variant/40 pt-3.5">
@@ -205,7 +218,7 @@ export const DrawingView = memo(function DrawingView({
             habitId="drawing"
             defaultMinutes={20}
             presets={DRAWING_PRESETS}
-            notePlaceholder="Note (e.g. 12 boxes, optional)"
+            notePlaceholder="Note (e.g. gesture, portrait, sketch)"
             saveLabel="Save & Check"
             onSaveSession={handleSaveTimerSession}
           />
