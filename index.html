@@ -29,11 +29,14 @@
           if (isDark) {
             document.documentElement.classList.add('dark');
           }
+          if (localStorage.getItem('hibi_palette_v1') === 'trans') {
+            document.documentElement.setAttribute('data-palette', 'trans');
+          }
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="./assets/index-DYE9qmio.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/style-B1D6xmfL.css">
+    <script type="module" crossorigin src="./assets/index-CVjKBOzr.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/style-DHnK4q-I.css">
   </head>
   <body>
     <div id="root"></div>
