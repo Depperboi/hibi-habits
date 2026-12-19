@@ -41,10 +41,13 @@ export function useTheme() {
       : isDark
         ? '#0F1412'
         : '#F6F8F6'
-    const metas = document.querySelectorAll('meta[name="theme-color"]')
-    metas.forEach((meta) => {
-      meta.setAttribute('content', themeColor)
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+      meta.remove()
     })
+    const meta = document.createElement('meta')
+    meta.name = 'theme-color'
+    meta.content = themeColor
+    document.head.appendChild(meta)
   }, [theme, palette])
 
   const toggleTheme = useCallback(() => {
