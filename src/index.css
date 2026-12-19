@@ -60,6 +60,80 @@
   --m3-on-error-container: 255 218 214;
 }
 
+:root[data-palette='trans'] {
+  color-scheme: light;
+  --m3-surface: 248 250 253;
+  --m3-surface-container-lowest: 255 255 255;
+  --m3-surface-container-low: 242 247 252;
+  --m3-surface-container: 235 243 250;
+  --m3-surface-container-high: 225 236 247;
+  --m3-on-surface: 22 28 36;
+  --m3-on-surface-variant: 71 82 96;
+  --m3-outline: 118 130 146;
+  --m3-outline-variant: 199 211 226;
+  --m3-primary: 24 123 180;
+  --m3-on-primary: 255 255 255;
+  --m3-primary-container: 203 239 255;
+  --m3-on-primary-container: 8 61 92;
+  --m3-secondary: 158 76 104;
+  --m3-on-secondary: 255 255 255;
+  --m3-secondary-container: 252 214 226;
+  --m3-on-secondary-container: 92 31 52;
+  --m3-tertiary: 194 74 114;
+  --m3-on-tertiary: 255 255 255;
+  --m3-tertiary-container: 254 224 233;
+  --m3-on-tertiary-container: 97 26 51;
+  --m3-error: 186 26 26;
+  --m3-on-error: 255 255 255;
+  --m3-error-container: 255 218 214;
+  --m3-on-error-container: 65 0 2;
+}
+
+.dark[data-palette='trans'] {
+  color-scheme: dark;
+  --m3-surface: 15 18 23;
+  --m3-surface-container-lowest: 10 13 17;
+  --m3-surface-container-low: 22 27 34;
+  --m3-surface-container: 28 34 43;
+  --m3-surface-container-high: 38 46 58;
+  --m3-on-surface: 235 240 247;
+  --m3-on-surface-variant: 184 195 210;
+  --m3-outline: 134 146 163;
+  --m3-outline-variant: 62 72 87;
+  --m3-primary: 91 206 250;
+  --m3-on-primary: 6 42 62;
+  --m3-primary-container: 19 78 110;
+  --m3-on-primary-container: 207 240 255;
+  --m3-secondary: 245 182 197;
+  --m3-on-secondary: 74 24 41;
+  --m3-secondary-container: 88 43 59;
+  --m3-on-secondary-container: 255 216 227;
+  --m3-tertiary: 245 169 184;
+  --m3-on-tertiary: 77 22 39;
+  --m3-tertiary-container: 102 42 63;
+  --m3-on-tertiary-container: 255 219 228;
+  --m3-error: 255 180 171;
+  --m3-on-error: 105 0 5;
+  --m3-error-container: 147 0 10;
+  --m3-on-error-container: 255 218 214;
+}
+
+.trans-accent-ribbon {
+  background: linear-gradient(
+    90deg,
+    #5bcefa 0%,
+    #5bcefa 20%,
+    #f5a9b8 20%,
+    #f5a9b8 40%,
+    #ffffff 40%,
+    #ffffff 60%,
+    #f5a9b8 60%,
+    #f5a9b8 80%,
+    #5bcefa 80%,
+    #5bcefa 100%
+  );
+}
+
 @layer base {
   html {
     font-family: Roboto, 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;

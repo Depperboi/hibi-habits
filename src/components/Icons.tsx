@@ -752,3 +752,41 @@ export function CloseIcon({ size = 16, className, ...props }: IconProps) {
   )
 }
 
+export function TransFlagSwatchIcon({ size = 20, className, ...props }: IconProps) {
+  const height = Math.round((size * 15) / 20)
+  return (
+    <svg
+      width={size}
+      height={height}
+      viewBox="0 0 20 15"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+      {...props}
+    >
+      <defs>
+        <clipPath id="trans-flag-clip">
+          <rect x="0.5" y="0.5" width="19" height="14" rx="3" />
+        </clipPath>
+      </defs>
+      <g clipPath="url(#trans-flag-clip)">
+        <rect x="0" y="0" width="20" height="3" fill="#5BCEFA" />
+        <rect x="0" y="3" width="20" height="3" fill="#F5A9B8" />
+        <rect x="0" y="6" width="20" height="3" fill="#FFFFFF" />
+        <rect x="0" y="9" width="20" height="3" fill="#F5A9B8" />
+        <rect x="0" y="12" width="20" height="3" fill="#5BCEFA" />
+      </g>
+      <rect
+        x="0.5"
+        y="0.5"
+        width="19"
+        height="14"
+        rx="3"
+        stroke="currentColor"
+        strokeOpacity="0.22"
+        strokeWidth="1"
+      />
+    </svg>
+  )
+}
+

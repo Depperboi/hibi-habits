@@ -32,7 +32,7 @@ function loadInitialTab(): TabId {
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(loadInitialTab)
   const todayKey = useTodayKey()
-  const { theme, toggleTheme } = useTheme()
+  const { theme, toggleTheme, palette, togglePalette } = useTheme()
   const timerStatuses = useTimerStatuses()
 
   const handleSelectTab = useCallback((tab: TabId) => {
@@ -64,8 +64,10 @@ export function App() {
         activeTab={activeTab}
         todayKey={todayKey}
         theme={theme}
+        palette={palette}
         timerStatuses={timerStatuses}
         onToggleTheme={toggleTheme}
+        onTogglePalette={togglePalette}
         onSelectTab={handleSelectTab}
       />
 
