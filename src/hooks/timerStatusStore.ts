@@ -6,7 +6,7 @@ import { reconcileTimerState } from '../utils/timerMath'
 
 export type TimerStatusMap = Record<TimedHabitId, TimerStatus>
 
-const TIMED_HABITS: TimedHabitId[] = ['japanese', 'reading', 'drawing']
+const TIMED_HABITS: TimedHabitId[] = ['japanese', 'reading', 'drawing', 'voice']
 
 function readInitialStatus(habitId: TimedHabitId): TimerStatus {
   const persisted = sanitizeTimerState(readStorageJson(getTimerStorageKey(habitId), null), 25 * 60_000)
@@ -17,6 +17,7 @@ let currentStatuses: TimerStatusMap = {
   japanese: readInitialStatus('japanese'),
   reading: readInitialStatus('reading'),
   drawing: readInitialStatus('drawing'),
+  voice: readInitialStatus('voice'),
 }
 
 const listeners = new Set<() => void>()

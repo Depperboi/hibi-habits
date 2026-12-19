@@ -1,7 +1,13 @@
 import { memo } from 'react'
 import type { TimerStatusMap } from '../hooks/timerStatusStore'
 import type { TabId, TimedHabitId } from '../types/app'
-import { DrawingIcon, JapaneseIcon, JournalingIcon, ReadingIcon } from './Icons'
+import {
+  DrawingIcon,
+  JapaneseIcon,
+  JournalingIcon,
+  ReadingIcon,
+  VoiceIcon,
+} from './Icons'
 
 interface BottomNavProps {
   activeTab: TabId
@@ -20,6 +26,7 @@ const DESTINATIONS: NavDestination[] = [
   { id: 'reading', label: 'Reading', timedId: 'reading' },
   { id: 'drawing', label: 'Drawing', timedId: 'drawing' },
   { id: 'journaling', label: 'Journal' },
+  { id: 'voice', label: 'Voice', timedId: 'voice' },
 ]
 
 function renderIcon(id: TabId, filled: boolean) {
@@ -32,6 +39,8 @@ function renderIcon(id: TabId, filled: boolean) {
       return <DrawingIcon size={22} filled={filled} />
     case 'journaling':
       return <JournalingIcon size={22} filled={filled} />
+    case 'voice':
+      return <VoiceIcon size={22} filled={filled} />
   }
 }
 
@@ -45,7 +54,7 @@ export const BottomNav = memo(function BottomNav({
       aria-label="Primary navigation"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-outline-variant/50 bg-surface-container safe-pb"
     >
-      <div className="mx-auto grid h-[72px] max-w-lg grid-cols-4">
+      <div className="mx-auto grid h-[72px] max-w-lg grid-cols-5">
         {DESTINATIONS.map((item) => {
           const isActive = activeTab === item.id
           const timerStatus = item.timedId ? timerStatuses[item.timedId] : 'idle'
@@ -58,10 +67,10 @@ export const BottomNav = memo(function BottomNav({
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className="flex flex-col items-center justify-center gap-1 px-1 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+              className="flex flex-col items-center justify-center gap-1 px-0.5 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
             >
               <span
-                className={`relative flex h-8 w-16 items-center justify-center rounded-full ${
+                className={`relative flex h-8 w-14 items-center justify-center rounded-full ${
                   isActive
                     ? 'bg-secondary-container text-on-secondary-container'
                     : 'text-on-surface-variant'
@@ -70,7 +79,7 @@ export const BottomNav = memo(function BottomNav({
                 {renderIcon(item.id, isActive)}
                 {showBadge && (
                   <span
-                    className={`absolute right-3 top-1 h-2 w-2 rounded-full ${
+                    className={`absolute right-2.5 top-1 h-2 w-2 rounded-full ${
                       timerStatus === 'completed' ? 'bg-primary' : 'bg-tertiary'
                     }`}
                     aria-hidden="true"
@@ -78,7 +87,7 @@ export const BottomNav = memo(function BottomNav({
                 )}
               </span>
               <span
-                className={`text-xs leading-none tracking-[0.01em] ${
+                className={`text-[11px] leading-none tracking-[0.01em] sm:text-xs ${
                   isActive ? 'font-semibold text-on-surface' : 'font-medium text-on-surface-variant'
                 }`}
               >

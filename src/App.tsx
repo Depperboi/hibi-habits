@@ -5,6 +5,7 @@ import { DrawingView } from './features/drawing/DrawingView'
 import { JapaneseView } from './features/japanese/JapaneseView'
 import { JournalingView } from './features/journaling/JournalingView'
 import { ReadingView } from './features/reading/ReadingView'
+import { VoiceView } from './features/voice/VoiceView'
 import {
   refreshAllTimerStatusesFromClock,
   useTimerStatuses,
@@ -20,7 +21,8 @@ function loadInitialTab(): TabId {
     saved === 'japanese' ||
     saved === 'reading' ||
     saved === 'drawing' ||
-    saved === 'journaling'
+    saved === 'journaling' ||
+    saved === 'voice'
   ) {
     return saved
   }
@@ -77,6 +79,7 @@ export function App() {
           />
         )}
         {activeTab === 'journaling' && <JournalingView todayKey={todayKey} />}
+        {activeTab === 'voice' && <VoiceView todayKey={todayKey} />}
       </main>
 
       <BottomNav

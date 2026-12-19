@@ -10,12 +10,14 @@ const SECTION_TITLES: Record<TabId, string> = {
   reading: 'Reading',
   drawing: 'Drawing',
   journaling: 'Journaling',
+  voice: 'Voice Training',
 }
 
 const TIMED_LABELS: Record<TimedHabitId, string> = {
   japanese: 'Japanese',
   reading: 'Reading',
   drawing: 'Drawing',
+  voice: 'Voice',
 }
 
 interface TopAppBarProps {
@@ -35,7 +37,7 @@ export const TopAppBar = memo(function TopAppBar({
   onToggleTheme,
   onSelectTab,
 }: TopAppBarProps) {
-  const otherActiveTimer = (['japanese', 'reading', 'drawing'] as TimedHabitId[]).find(
+  const otherActiveTimer = (['japanese', 'reading', 'drawing', 'voice'] as TimedHabitId[]).find(
     (id) =>
       id !== activeTab &&
       (timerStatuses[id] === 'running' || timerStatuses[id] === 'completed'),

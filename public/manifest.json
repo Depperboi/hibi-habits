@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Hibi — Daily Habits",
   "short_name": "Hibi",
-  "description": "Lightweight offline-first personal tracker for Japanese study, reading, daily drawing, and daily journaling.",
+  "description": "Lightweight offline-first personal tracker for Japanese study, reading, daily drawing, journaling, and voice training.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

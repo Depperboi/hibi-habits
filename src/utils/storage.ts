@@ -10,6 +10,7 @@ export const STORAGE_KEYS = {
   kotobashiState: 'hibi_kotobashi_v1',
   japaneseSessions: 'hibi_sessions_japanese_v1',
   readingSessions: 'hibi_sessions_reading_v1',
+  voiceSessions: 'hibi_sessions_voice_v1',
   drawingData: 'hibi_drawing_v1',
   journalingCheckIns: 'hibi_journaling_v1',
   timerPrefix: 'hibi_timer_v1_',

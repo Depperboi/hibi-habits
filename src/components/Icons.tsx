@@ -184,6 +184,52 @@ export function JournalingIcon({ size = 24, filled = false, className, ...props 
   )
 }
 
+export function VoiceIcon({ size = 24, filled = false, className, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+      {...props}
+    >
+      {filled ? (
+        <>
+          <rect x="8.75" y="3.25" width="6.5" height="10.75" rx="3.25" fill="currentColor" />
+          <path
+            d="M5.75 11a6.25 6.25 0 0 0 12.5 0M12 17.25v3.5M9 20.75h6"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      ) : (
+        <>
+          <rect
+            x="9"
+            y="3.5"
+            width="6"
+            height="10.25"
+            rx="3"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M5.75 11a6.25 6.25 0 0 0 12.5 0M12 17.25v3.5M9 20.75h6"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
+    </svg>
+  )
+}
+
 export function FlameIcon({ size = 20, className, ...props }: IconProps) {
   return (
     <svg
