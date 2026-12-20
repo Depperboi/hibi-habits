@@ -790,3 +790,25 @@ export function TransFlagSwatchIcon({ size = 20, className, ...props }: IconProp
   )
 }
 
+export function BackupIcon({ size = 19, className, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+      {...props}
+    >
+      <path
+        d="M8.5 5v10.5m0 0-3.25-3.25M8.5 15.5l3.25-3.25M15.5 19V8.5m0 0-3.25 3.25M15.5 8.5l3.25 3.25"
+        stroke="currentColor"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+

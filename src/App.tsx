@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { BackupRestoreModal } from './components/BackupRestoreModal'
 import { BottomNav } from './components/BottomNav'
 import { TopAppBar } from './components/TopAppBar'
 import { DrawingView } from './features/drawing/DrawingView'
@@ -12,7 +13,7 @@ import {
 } from './hooks/timerStatusStore'
 import { useTheme } from './hooks/useTheme'
 import { useTodayKey } from './hooks/useTodayKey'
-import type { TabId } from './types/app'
+import type { ColorPalette, TabId, ThemeMode } from './types/app'
 import { STORAGE_KEYS, readStorageString, writeStorageString } from './utils/storage'
 
 function loadInitialTab(): TabId {
@@ -31,8 +32,10 @@ function loadInitialTab(): TabId {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(loadInitialTab)
+  const [backupModalOpen, setBackupModalOpen] = useState(false)
+  const [dataRevision, setDataRevision] = useState(0)
   const todayKey = useTodayKey()
-  const { theme, toggleTheme, palette, togglePalette } = useTheme()
+  const { theme, toggleTheme, palette, togglePalette, applyThemeSettings } = useTheme()
   const timerStatuses = useTimerStatuses()
 
   const handleSelectTab = useCallback((tab: TabId) => {
@@ -40,6 +43,23 @@ export function App() {
     writeStorageString(STORAGE_KEYS.activeTab, tab)
     window.scrollTo({ top: 0, behavior: 'auto' })
   }, [])
+
+  const handleOpenBackup = useCallback(() => {
+    setBackupModalOpen(true)
+  }, [])
+
+  const handleCloseBackup = useCallback(() => {
+    setBackupModalOpen(false)
+  }, [])
+
+  const handleBackupRestored = useCallback(
+    (restoredTheme: ThemeMode | null, restoredPalette: ColorPalette | null) => {
+      applyThemeSettings(restoredTheme, restoredPalette)
+      refreshAllTimerStatusesFromClock()
+      setDataRevision((n) => n + 1)
+    },
+    [applyThemeSettings],
+  )
 
   // Keep navigation badges accurate if a countdown on an inactive tab finished while asleep.
   useEffect(() => {
@@ -68,10 +88,11 @@ export function App() {
         timerStatuses={timerStatuses}
         onToggleTheme={toggleTheme}
         onTogglePalette={togglePalette}
+        onOpenBackup={handleOpenBackup}
         onSelectTab={handleSelectTab}
       />
 
-      <main className="mx-auto w-full max-w-lg px-4 pb-28 pt-4">
+      <main key={dataRevision} className="mx-auto w-full max-w-lg px-4 pb-28 pt-4">
         {activeTab === 'japanese' && <JapaneseView todayKey={todayKey} />}
         {activeTab === 'reading' && <ReadingView todayKey={todayKey} />}
         {activeTab === 'drawing' && (
@@ -89,6 +110,14 @@ export function App() {
         timerStatuses={timerStatuses}
         onSelectTab={handleSelectTab}
       />
+
+      {backupModalOpen && (
+        <BackupRestoreModal
+          todayKey={todayKey}
+          onClose={handleCloseBackup}
+          onRestored={handleBackupRestored}
+        />
+      )}
     </div>
   )
 }

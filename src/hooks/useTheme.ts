@@ -58,5 +58,13 @@ export function useTheme() {
     setPalette((prev) => (prev === 'trans' ? 'sage' : 'trans'))
   }, [])
 
-  return { theme, toggleTheme, palette, togglePalette }
+  const applyThemeSettings = useCallback(
+    (nextTheme: ThemeMode | null, nextPalette: ColorPalette | null) => {
+      if (nextTheme) setTheme(nextTheme)
+      if (nextPalette) setPalette(nextPalette)
+    },
+    [],
+  )
+
+  return { theme, toggleTheme, palette, togglePalette, applyThemeSettings }
 }
