@@ -1,0 +1,685 @@
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronDownIcon, ResetIcon, VoiceIcon, VolumeIcon } from '../../components/Icons'
+import { STORAGE_KEYS, readStorageJson, writeStorageJson } from '../../utils/storage'
+import {
+  PITCH_PRESETS,
+  computeMedian,
+  detectPitchYin,
+  hzToNoteInfo,
+} from './pitchDetector'
+
+interface PitchPrefs {
+  minHz: number
+  maxHz: number
+  toneHz: number
+}
+
+const DEFAULT_PITCH_PREFS: PitchPrefs = {
+  minHz: 165,
+  maxHz: 255,
+  toneHz: 200,
+}
+
+const TRACE_MIN_HZ = 75
+const TRACE_MAX_HZ = 340
+const MAX_TRACE_POINTS = 96
+
+function loadPitchPrefs(): PitchPrefs {
+  const raw = readStorageJson<unknown>(STORAGE_KEYS.voicePitchPrefs, null)
+  if (!raw || typeof raw !== 'object') return DEFAULT_PITCH_PREFS
+  const obj = raw as Record<string, unknown>
+  const minHz =
+    typeof obj.minHz === 'number' && Number.isFinite(obj.minHz)
+      ? Math.max(70, Math.min(300, Math.round(obj.minHz)))
+      : DEFAULT_PITCH_PREFS.minHz
+  const maxHz =
+    typeof obj.maxHz === 'number' && Number.isFinite(obj.maxHz)
+      ? Math.max(minHz + 15, Math.min(380, Math.round(obj.maxHz)))
+      : Math.max(minHz + 20, DEFAULT_PITCH_PREFS.maxHz)
+  const toneHz =
+    typeof obj.toneHz === 'number' && Number.isFinite(obj.toneHz)
+      ? Math.max(80, Math.min(360, Math.round(obj.toneHz)))
+      : Math.round((minHz + maxHz) / 2)
+  return { minHz, maxHz, toneHz }
+}
+
+function getCssRgb(varName: string, fallback: string): string {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim()
+  return val ? `rgb(${val})` : fallback
+}
+
+function getCssRgba(varName: string, alpha: number, fallback: string): string {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim()
+  return val ? `rgb(${val} / ${alpha})` : fallback
+}
+
+export const PitchMonitorCard = memo(function PitchMonitorCard() {
+  const [expanded, setExpanded] = useState(false)
+  const [prefs, setPrefs] = useState<PitchPrefs>(loadPitchPrefs)
+  const [listening, setListening] = useState(false)
+  const [playingTone, setPlayingTone] = useState(false)
+  const [micError, setMicError] = useState<string | null>(null)
+  const [liveHz, setLiveHz] = useState<number | null>(null)
+  const [medianHz, setMedianHz] = useState<number | null>(null)
+  const [inTargetPct, setInTargetPct] = useState<number | null>(null)
+  const [sampleCount, setSampleCount] = useState(0)
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const rafRef = useRef<number | null>(null)
+  const recentWindowRef = useRef<number[]>([])
+  const sessionSamplesRef = useRef<number[]>([])
+  const tracePointsRef = useRef<(number | null)[]>([])
+  const prefsRef = useRef(prefs)
+  const toneNodesRef = useRef<{
+    ctx: AudioContext
+    osc: OscillatorNode
+    gain: GainNode
+    stopTimer: number
+  } | null>(null)
+
+  useEffect(() => {
+    prefsRef.current = prefs
+    writeStorageJson(STORAGE_KEYS.voicePitchPrefs, prefs)
+  }, [prefs])
+
+  const drawTrace = useCallback(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const cssWidth = canvas.clientWidth || 320
+    const cssHeight = canvas.clientHeight || 88
+    if (canvas.width !== Math.round(cssWidth * dpr) || canvas.height !== Math.round(cssHeight * dpr)) {
+      canvas.width = Math.round(cssWidth * dpr)
+      canvas.height = Math.round(cssHeight * dpr)
+    }
+
+    ctx.save()
+    ctx.scale(dpr, dpr)
+    ctx.clearRect(0, 0, cssWidth, cssHeight)
+
+    const { minHz, maxHz } = prefsRef.current
+    const hzToY = (hz: number) => {
+      const clamped = Math.max(TRACE_MIN_HZ, Math.min(TRACE_MAX_HZ, hz))
+      const ratio = (clamped - TRACE_MIN_HZ) / (TRACE_MAX_HZ - TRACE_MIN_HZ)
+      return cssHeight - 8 - ratio * (cssHeight - 16)
+    }
+
+    // Target pitch band highlight
+    const yTop = hzToY(maxHz)
+    const yBottom = hzToY(minHz)
+    ctx.fillStyle = getCssRgba('--m3-primary', 0.16, 'rgba(29, 107, 88, 0.16)')
+    ctx.fillRect(0, yTop, cssWidth, Math.max(2, yBottom - yTop))
+
+    // Target boundary lines
+    ctx.strokeStyle = getCssRgba('--m3-primary', 0.4, 'rgba(29, 107, 88, 0.4)')
+    ctx.lineWidth = 1
+    ctx.setLineDash([4, 4])
+    ctx.beginPath()
+    ctx.moveTo(0, yTop)
+    ctx.lineTo(cssWidth, yTop)
+    ctx.moveTo(0, yBottom)
+    ctx.lineTo(cssWidth, yBottom)
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    const points = tracePointsRef.current
+    if (points.length > 0) {
+      const primaryColor = getCssRgb('--m3-primary', '#1d6b58')
+      const tertiaryColor = getCssRgb('--m3-tertiary', '#945623')
+      const stepX = cssWidth / Math.max(1, MAX_TRACE_POINTS - 1)
+      const startX = cssWidth - (points.length - 1) * stepX
+
+      for (let i = 0; i < points.length; i++) {
+        const hz = points[i]
+        if (hz === null) continue
+        const x = startX + i * stepX
+        const y = hzToY(hz)
+        const inBand = hz >= minHz && hz <= maxHz
+        ctx.fillStyle = inBand ? primaryColor : tertiaryColor
+        ctx.beginPath()
+        ctx.arc(x, y, 2.4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+
+    ctx.restore()
+  }, [])
+
+  // Redraw target band whenever expanded or range preferences change
+  useEffect(() => {
+    if (expanded) {
+      drawTrace()
+    }
+  }, [expanded, prefs.minHz, prefs.maxHz, drawTrace])
+
+  const stopListening = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        track.stop()
+      }
+      streamRef.current = null
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {})
+      audioCtxRef.current = null
+    }
+    recentWindowRef.current = []
+    setListening(false)
+    setLiveHz(null)
+  }, [])
+
+  const stopTone = useCallback(() => {
+    const active = toneNodesRef.current
+    if (!active) return
+    toneNodesRef.current = null
+    window.clearTimeout(active.stopTimer)
+    try {
+      const now = active.ctx.currentTime
+      active.gain.gain.cancelScheduledValues(now)
+      active.gain.gain.setValueAtTime(active.gain.gain.value, now)
+      active.gain.gain.linearRampToValueAtTime(0.0001, now + 0.06)
+      window.setTimeout(() => {
+        try {
+          active.osc.stop()
+          active.ctx.close().catch(() => {})
+        } catch {
+          // Ignore teardown race.
+        }
+      }, 90)
+    } catch {
+      active.ctx.close().catch(() => {})
+    }
+    setPlayingTone(false)
+  }, [])
+
+  // Always clean up mic & audio oscillator when leaving the Voice tab.
+  useEffect(() => {
+    return () => {
+      stopListening()
+      stopTone()
+    }
+  }, [stopListening, stopTone])
+
+  const startListening = useCallback(async () => {
+    setMicError(null)
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicError('Microphone access is not supported in this browser.')
+      return
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: true,
+          autoGainControl: false,
+        },
+      })
+
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      const ctx = new AudioCtx()
+      if (ctx.state === 'suspended') {
+        await ctx.resume()
+      }
+
+      const source = ctx.createMediaStreamSource(stream)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 2048
+      source.connect(analyser)
+
+      streamRef.current = stream
+      audioCtxRef.current = ctx
+      recentWindowRef.current = []
+      setListening(true)
+
+      const buffer = new Float32Array(analyser.fftSize)
+      let lastUiUpdate = 0
+      let lastTracePush = 0
+
+      const tick = (timestamp: number) => {
+        if (!audioCtxRef.current) return
+        analyser.getFloatTimeDomainData(buffer)
+        const reading = detectPitchYin(buffer, ctx.sampleRate)
+
+        if (reading) {
+          recentWindowRef.current.push(reading.hz)
+          if (recentWindowRef.current.length > 5) {
+            recentWindowRef.current.shift()
+          }
+          const smoothed = computeMedian(recentWindowRef.current)
+          if (smoothed !== null && timestamp - lastTracePush >= 70) {
+            lastTracePush = timestamp
+            tracePointsRef.current.push(smoothed)
+            if (tracePointsRef.current.length > MAX_TRACE_POINTS) {
+              tracePointsRef.current.shift()
+            }
+            sessionSamplesRef.current.push(smoothed)
+            if (sessionSamplesRef.current.length > 600) {
+              sessionSamplesRef.current.shift()
+            }
+            drawTrace()
+          }
+
+          if (smoothed !== null && timestamp - lastUiUpdate >= 90) {
+            lastUiUpdate = timestamp
+            const rounded = Math.round(smoothed)
+            setLiveHz(rounded)
+            const samples = sessionSamplesRef.current
+            const med = computeMedian(samples)
+            setMedianHz(med !== null ? Math.round(med) : null)
+            const { minHz, maxHz } = prefsRef.current
+            let inside = 0
+            for (const s of samples) {
+              if (s >= minHz && s <= maxHz) inside++
+            }
+            setInTargetPct(samples.length > 0 ? Math.round((inside / samples.length) * 100) : null)
+            setSampleCount(samples.length)
+          }
+        } else {
+          if (timestamp - lastTracePush >= 120) {
+            lastTracePush = timestamp
+            tracePointsRef.current.push(null)
+            if (tracePointsRef.current.length > MAX_TRACE_POINTS) {
+              tracePointsRef.current.shift()
+            }
+            drawTrace()
+          }
+          if (timestamp - lastUiUpdate >= 220) {
+            lastUiUpdate = timestamp
+            recentWindowRef.current = []
+            setLiveHz(null)
+          }
+        }
+
+        rafRef.current = window.requestAnimationFrame(tick)
+      }
+
+      rafRef.current = window.requestAnimationFrame(tick)
+    } catch (err) {
+      stopListening()
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        setMicError('Microphone permission was denied. Allow mic access in browser settings to use the live pitch monitor.')
+      } else {
+        setMicError('Could not start microphone pitch monitor on this device.')
+      }
+    }
+  }, [drawTrace, stopListening])
+
+  const handleToggleTone = useCallback(() => {
+    if (playingTone) {
+      stopTone()
+      return
+    }
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      const ctx = new AudioCtx()
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(prefsRef.current.toneHz, ctx.currentTime)
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime)
+      gain.gain.linearRampToValueAtTime(0.14, ctx.currentTime + 0.08)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start()
+      setPlayingTone(true)
+
+      const stopTimer = window.setTimeout(() => {
+        stopTone()
+      }, 2600)
+
+      toneNodesRef.current = { ctx, osc, gain, stopTimer }
+    } catch {
+      setMicError('Could not play reference tone in this browser.')
+    }
+  }, [playingTone, stopTone])
+
+  const handleResetSessionStats = () => {
+    sessionSamplesRef.current = []
+    tracePointsRef.current = []
+    setMedianHz(null)
+    setInTargetPct(null)
+    setSampleCount(0)
+    drawTrace()
+  }
+
+  const updateRange = (minHz: number, maxHz: number, toneHz?: number) => {
+    const safeMin = Math.max(70, Math.min(280, Math.round(minHz)))
+    const safeMax = Math.max(safeMin + 20, Math.min(360, Math.round(maxHz)))
+    const safeTone =
+      toneHz !== undefined
+        ? Math.max(80, Math.min(340, Math.round(toneHz)))
+        : Math.round((safeMin + safeMax) / 2)
+    setPrefs({ minHz: safeMin, maxHz: safeMax, toneHz: safeTone })
+  }
+
+  const noteInfo = liveHz !== null ? hzToNoteInfo(liveHz) : null
+  const zoneStatus =
+    liveHz === null
+      ? 'idle'
+      : liveHz < prefs.minHz
+        ? 'low'
+        : liveHz > prefs.maxHz
+          ? 'high'
+          : 'in'
+
+  const gaugeRatio =
+    liveHz === null
+      ? null
+      : Math.max(0, Math.min(1, (liveHz - TRACE_MIN_HZ) / (TRACE_MAX_HZ - TRACE_MIN_HZ)))
+  const bandLeftPct =
+    ((Math.max(TRACE_MIN_HZ, prefs.minHz) - TRACE_MIN_HZ) / (TRACE_MAX_HZ - TRACE_MIN_HZ)) * 100
+  const bandWidthPct =
+    ((Math.min(TRACE_MAX_HZ, prefs.maxHz) - Math.max(TRACE_MIN_HZ, prefs.minHz)) /
+      (TRACE_MAX_HZ - TRACE_MIN_HZ)) *
+    100
+
+  return (
+    <section
+      aria-label="Offline live pitch monitor"
+      className="rounded-m3-lg border border-outline-variant/45 bg-surface-low overflow-hidden"
+    >
+      <button
+        id="voice-pitch-expand-toggle"
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-surface-container"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+              listening
+                ? 'bg-primary text-on-primary'
+                : 'bg-surface-container text-primary'
+            }`}
+          >
+            <VoiceIcon size={18} filled={listening} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <p className="truncate text-sm font-semibold text-on-surface">
+                Live Pitch Monitor
+              </p>
+              {listening && (
+                <span className="shrink-0 rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-semibold text-on-primary-container">
+                  Live
+                </span>
+              )}
+            </div>
+            <p className="truncate text-xs text-on-surface-variant tabular-nums">
+              {listening && liveHz !== null
+                ? `${liveHz} Hz (${noteInfo?.note ?? ''}) · Target ${prefs.minHz}–${prefs.maxHz} Hz`
+                : `Target ${prefs.minHz}–${prefs.maxHz} Hz · 100% local, never recorded`}
+            </p>
+          </div>
+        </div>
+        <ChevronDownIcon
+          size={20}
+          className={`shrink-0 text-on-surface-variant ${expanded ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {expanded && (
+        <div className="space-y-3.5 border-t border-outline-variant/40 p-4">
+          {micError && (
+            <div
+              role="alert"
+              className="rounded-m3-md bg-error-container px-3 py-2 text-xs font-medium text-on-error-container"
+            >
+              {micError}
+            </div>
+          )}
+
+          {/* Live Hz & Note Readout */}
+          <div className="rounded-m3-md border border-outline-variant/40 bg-surface-lowest p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2">
+                <span
+                  id="voice-pitch-hz"
+                  className="text-3xl font-semibold tracking-tight text-on-surface tabular-nums"
+                >
+                  {liveHz !== null ? `${liveHz}` : '---'}
+                </span>
+                <span className="text-xs font-semibold text-on-surface-variant">Hz</span>
+                {noteInfo && (
+                  <span className="rounded-full bg-secondary-container px-2 py-0.5 text-xs font-semibold text-on-secondary-container tabular-nums">
+                    {noteInfo.note}
+                  </span>
+                )}
+              </div>
+
+              <span
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  zoneStatus === 'in'
+                    ? 'bg-primary-container text-on-primary-container'
+                    : zoneStatus === 'low' || zoneStatus === 'high'
+                      ? 'bg-tertiary-container text-on-tertiary-container'
+                      : 'bg-surface-container text-on-surface-variant'
+                }`}
+              >
+                {zoneStatus === 'in'
+                  ? 'In target ✓'
+                  : zoneStatus === 'low'
+                    ? 'Below target ↓'
+                    : zoneStatus === 'high'
+                      ? 'Above target ↑'
+                      : listening
+                        ? 'Speak naturally...'
+                        : 'Mic off'}
+              </span>
+            </div>
+
+            {/* Linear Pitch Gauge */}
+            <div className="mt-3">
+              <div className="relative h-3 w-full overflow-hidden rounded-full bg-surface-container">
+                <div
+                  className="absolute inset-y-0 rounded-full bg-primary/30"
+                  style={{
+                    left: `${bandLeftPct}%`,
+                    width: `${Math.max(4, bandWidthPct)}%`,
+                  }}
+                />
+                {gaugeRatio !== null && (
+                  <div
+                    className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface-lowest ${
+                      zoneStatus === 'in' ? 'bg-primary' : 'bg-tertiary'
+                    }`}
+                    style={{ left: `${gaugeRatio * 100}%` }}
+                  />
+                )}
+              </div>
+              <div className="mt-1 flex justify-between text-[10px] font-medium text-on-surface-variant tabular-nums">
+                <span>{TRACE_MIN_HZ} Hz</span>
+                <span className="text-primary font-semibold">
+                  Target: {prefs.minHz}–{prefs.maxHz} Hz
+                </span>
+                <span>{TRACE_MAX_HZ} Hz</span>
+              </div>
+            </div>
+
+            {/* Rolling Pitch Sparkline Canvas */}
+            <div className="mt-3 overflow-hidden rounded-m3-sm border border-outline-variant/35 bg-surface-low">
+              <canvas
+                ref={canvasRef}
+                className="block h-[84px] w-full"
+                aria-label="Live pitch trace graph"
+              />
+            </div>
+
+            {/* Rolling Session Pitch Stats */}
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-on-surface-variant">
+              <div className="flex items-center gap-3 tabular-nums">
+                <span>
+                  Median:{' '}
+                  <strong className="text-on-surface">
+                    {medianHz !== null ? `${medianHz} Hz` : '—'}
+                  </strong>
+                </span>
+                <span>
+                  In target:{' '}
+                  <strong className="text-primary">
+                    {inTargetPct !== null ? `${inTargetPct}%` : '—'}
+                  </strong>
+                </span>
+              </div>
+              {sampleCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetSessionStats}
+                  className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2 py-0.5 text-[11px] font-semibold text-on-surface-variant active:opacity-80"
+                >
+                  <ResetIcon size={12} />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Primary Controls: Start/Stop Mic & Reference Pitch Tone */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              id="voice-pitch-mic-btn"
+              type="button"
+              onClick={listening ? stopListening : startListening}
+              className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold active:opacity-90 ${
+                listening
+                  ? 'bg-tertiary-container text-on-tertiary-container'
+                  : 'bg-primary text-on-primary'
+              }`}
+            >
+              <VoiceIcon size={16} filled={listening} />
+              <span>{listening ? 'Stop Mic' : 'Start Mic'}</span>
+            </button>
+
+            <button
+              id="voice-pitch-tone-btn"
+              type="button"
+              onClick={handleToggleTone}
+              className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold active:opacity-90 ${
+                playingTone
+                  ? 'bg-primary-container text-on-primary-container'
+                  : 'bg-secondary-container text-on-secondary-container'
+              }`}
+            >
+              <VolumeIcon size={16} />
+              <span className="tabular-nums">
+                {playingTone ? 'Stop Tone' : `Tone ${prefs.toneHz} Hz`}
+              </span>
+            </button>
+          </div>
+
+          {/* Target Range Presets & Fine-Tuning */}
+          <div className="space-y-2.5 rounded-m3-md border border-outline-variant/40 bg-surface-lowest p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {PITCH_PRESETS.map((preset) => {
+                const active = prefs.minHz === preset.minHz && prefs.maxHz === preset.maxHz
+                return (
+                  <button
+                    key={preset.id}
+                    id={`voice-pitch-preset-${preset.id}`}
+                    type="button"
+                    onClick={() => updateRange(preset.minHz, preset.maxHz, preset.defaultToneHz)}
+                    className={`h-8 rounded-full px-2.5 text-[11px] font-semibold ${
+                      active
+                        ? 'bg-primary text-on-primary'
+                        : 'bg-surface-container text-on-surface-variant active:bg-surface-high'
+                    }`}
+                  >
+                    {preset.label} ({preset.minHz}–{preset.maxHz})
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-m3-sm bg-surface-low p-1.5">
+                <p className="text-[10px] font-medium uppercase text-on-surface-variant">Min Hz</p>
+                <div className="mt-1 flex items-center justify-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateRange(prefs.minHz - 5, prefs.maxHz, prefs.toneHz)}
+                    className="h-6 w-6 rounded-full bg-surface-container text-xs font-bold text-on-surface"
+                    aria-label="Decrease minimum Hz"
+                  >
+                    −
+                  </button>
+                  <span className="w-8 text-xs font-semibold text-on-surface tabular-nums">
+                    {prefs.minHz}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateRange(prefs.minHz + 5, prefs.maxHz, prefs.toneHz)}
+                    className="h-6 w-6 rounded-full bg-surface-container text-xs font-bold text-on-surface"
+                    aria-label="Increase minimum Hz"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-m3-sm bg-surface-low p-1.5">
+                <p className="text-[10px] font-medium uppercase text-on-surface-variant">Max Hz</p>
+                <div className="mt-1 flex items-center justify-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateRange(prefs.minHz, prefs.maxHz - 5, prefs.toneHz)}
+                    className="h-6 w-6 rounded-full bg-surface-container text-xs font-bold text-on-surface"
+                    aria-label="Decrease maximum Hz"
+                  >
+                    −
+                  </button>
+                  <span className="w-8 text-xs font-semibold text-on-surface tabular-nums">
+                    {prefs.maxHz}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateRange(prefs.minHz, prefs.maxHz + 5, prefs.toneHz)}
+                    className="h-6 w-6 rounded-full bg-surface-container text-xs font-bold text-on-surface"
+                    aria-label="Increase maximum Hz"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-m3-sm bg-surface-low p-1.5">
+                <p className="text-[10px] font-medium uppercase text-on-surface-variant">Tone Hz</p>
+                <div className="mt-1 flex items-center justify-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateRange(prefs.minHz, prefs.maxHz, prefs.toneHz - 5)}
+                    className="h-6 w-6 rounded-full bg-surface-container text-xs font-bold text-on-surface"
+                    aria-label="Decrease reference tone Hz"
+                  >
+                    −
+                  </button>
+                  <span className="w-8 text-xs font-semibold text-primary tabular-nums">
+                    {prefs.toneHz}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateRange(prefs.minHz, prefs.maxHz, prefs.toneHz + 5)}
+                    className="h-6 w-6 rounded-full bg-surface-container text-xs font-bold text-on-surface"
+                    aria-label="Increase reference tone Hz"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+})

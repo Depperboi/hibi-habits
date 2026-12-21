@@ -4,6 +4,7 @@ import { SessionLog } from '../../components/SessionLog'
 import { StreakSummary } from '../../components/StreakSummary'
 import { TimerCard } from '../../components/TimerCard'
 import type { CapturedTimerSession } from '../../hooks/useAccurateTimer'
+import { useDailyGoal } from '../../hooks/useDailyGoals'
 import { useSessionHabit } from '../../hooks/useSessionHabit'
 import type { DateKey } from '../../types/habit'
 import { formatDurationCompact } from '../../utils/format'
@@ -26,6 +27,7 @@ interface JapaneseViewProps {
 
 export const JapaneseView = memo(function JapaneseView({ todayKey }: JapaneseViewProps) {
   const [subTab, setSubTab] = useState<JapaneseSubTab>(loadInitialSubTab)
+  const { goalMinutes, setGoalMinutes } = useDailyGoal('japanese')
 
   const {
     sessions,
@@ -121,6 +123,12 @@ export const JapaneseView = memo(function JapaneseView({ todayKey }: JapaneseVie
             todayKey={todayKey}
             secondaryLabel="Today"
             secondaryValue={todayTotalMs > 0 ? formatDurationCompact(todayTotalMs) : '0m'}
+            dailyGoal={{
+              idPrefix: 'japanese',
+              todayTotalMs,
+              goalMinutes,
+              onChangeGoal: setGoalMinutes,
+            }}
           />
 
           {/* Compact Kotobashi 3000 Quick-Resume Card */}

@@ -3,7 +3,15 @@ import type { TimerStatusMap } from '../hooks/timerStatusStore'
 import type { ColorPalette, TabId, ThemeMode, TimedHabitId } from '../types/app'
 import type { DateKey } from '../types/habit'
 import { formatHeaderDate } from '../utils/date'
-import { BackupIcon, MoonIcon, SunIcon, TimerIcon, TransFlagSwatchIcon } from './Icons'
+import { getPaletteDefinition } from '../utils/palettes'
+import {
+  BackupIcon,
+  ChevronDownIcon,
+  MoonIcon,
+  SunIcon,
+  TimerIcon,
+  TransFlagSwatchIcon,
+} from './Icons'
 
 const SECTION_TITLES: Record<TabId, string> = {
   japanese: 'Japanese Study',
@@ -27,8 +35,9 @@ interface TopAppBarProps {
   palette: ColorPalette
   timerStatuses: TimerStatusMap
   onToggleTheme: () => void
-  onTogglePalette: () => void
+  onOpenThemePicker: () => void
   onOpenBackup: () => void
+  onOpenTodaySummary: () => void
   onSelectTab: (tab: TabId) => void
 }
 
@@ -39,8 +48,9 @@ export const TopAppBar = memo(function TopAppBar({
   palette,
   timerStatuses,
   onToggleTheme,
-  onTogglePalette,
+  onOpenThemePicker,
   onOpenBackup,
+  onOpenTodaySummary,
   onSelectTab,
 }: TopAppBarProps) {
   const otherActiveTimer = (['japanese', 'reading', 'drawing', 'voice'] as TimedHabitId[]).find(
@@ -50,6 +60,7 @@ export const TopAppBar = memo(function TopAppBar({
   )
 
   const isTrans = palette === 'trans'
+  const paletteDef = getPaletteDefinition(palette)
 
   return (
     <header
@@ -62,9 +73,16 @@ export const TopAppBar = memo(function TopAppBar({
           <h1 className="truncate text-[20px] font-semibold leading-tight tracking-tight text-on-surface sm:text-[21px]">
             {SECTION_TITLES[activeTab]}
           </h1>
-          <p className="text-xs font-medium text-on-surface-variant">
-            {formatHeaderDate(todayKey)}
-          </p>
+          <button
+            id="today-summary-button"
+            type="button"
+            onClick={onOpenTodaySummary}
+            aria-label="Open Today Summary"
+            className="-ml-1 inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-xs font-medium text-on-surface-variant active:bg-surface-container"
+          >
+            <span>{formatHeaderDate(todayKey)}</span>
+            <ChevronDownIcon size={13} className="opacity-75" />
+          </button>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -96,21 +114,31 @@ export const TopAppBar = memo(function TopAppBar({
           </button>
 
           <button
-            id="palette-toggle-button"
+            id="palette-picker-button"
             type="button"
-            onClick={onTogglePalette}
-            aria-pressed={isTrans}
-            aria-label={
-              isTrans ? 'Switch to default Sage color theme' : 'Switch to Trans Flag color theme'
-            }
-            title={isTrans ? 'Trans Flag theme (tap for Sage)' : 'Switch to Trans Flag theme'}
-            className={`inline-flex h-10 w-10 items-center justify-center rounded-full active:bg-surface-high ${
-              isTrans
-                ? 'bg-primary-container/80 text-on-primary-container ring-1 ring-primary/40'
-                : 'bg-surface-low text-on-surface-variant'
-            }`}
+            onClick={onOpenThemePicker}
+            aria-label={`Open color theme picker (current: ${paletteDef.name})`}
+            title={`Theme: ${paletteDef.name}`}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface-low text-on-surface-variant ring-1 ring-outline-variant/60 active:bg-surface-high"
           >
-            <TransFlagSwatchIcon size={19} />
+            {isTrans ? (
+              <TransFlagSwatchIcon size={19} />
+            ) : (
+              <span className="inline-flex h-3.5 items-center overflow-hidden rounded-sm border border-black/15">
+                <span
+                  className="h-full w-2"
+                  style={{ backgroundColor: paletteDef.swatches[0] }}
+                />
+                <span
+                  className="h-full w-2"
+                  style={{ backgroundColor: paletteDef.swatches[1] }}
+                />
+                <span
+                  className="h-full w-2"
+                  style={{ backgroundColor: paletteDef.swatches[2] }}
+                />
+              </span>
+            )}
           </button>
 
           <button

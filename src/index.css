@@ -134,6 +134,238 @@
   );
 }
 
+:root[data-palette='sakura'] {
+  color-scheme: light;
+  --m3-surface: 253 248 250;
+  --m3-surface-container-lowest: 255 255 255;
+  --m3-surface-container-low: 248 240 244;
+  --m3-surface-container: 243 232 237;
+  --m3-surface-container-high: 236 222 229;
+  --m3-on-surface: 34 24 29;
+  --m3-on-surface-variant: 88 70 79;
+  --m3-outline: 136 116 126;
+  --m3-outline-variant: 218 198 208;
+  --m3-primary: 179 62 104;
+  --m3-on-primary: 255 255 255;
+  --m3-primary-container: 255 216 228;
+  --m3-on-primary-container: 84 15 41;
+  --m3-secondary: 138 76 98;
+  --m3-on-secondary: 255 255 255;
+  --m3-secondary-container: 250 218 228;
+  --m3-on-secondary-container: 76 28 46;
+  --m3-tertiary: 145 78 134;
+  --m3-on-tertiary: 255 255 255;
+  --m3-tertiary-container: 244 220 241;
+  --m3-on-tertiary-container: 68 24 62;
+  --m3-error: 186 26 26;
+  --m3-on-error: 255 255 255;
+  --m3-error-container: 255 218 214;
+  --m3-on-error-container: 65 0 2;
+}
+
+.dark[data-palette='sakura'] {
+  color-scheme: dark;
+  --m3-surface: 20 14 17;
+  --m3-surface-container-lowest: 14 9 12;
+  --m3-surface-container-low: 29 21 25;
+  --m3-surface-container: 36 26 31;
+  --m3-surface-container-high: 48 35 42;
+  --m3-on-surface: 242 231 236;
+  --m3-on-surface-variant: 205 186 196;
+  --m3-outline: 152 134 144;
+  --m3-outline-variant: 78 62 70;
+  --m3-primary: 245 168 194;
+  --m3-on-primary: 74 17 40;
+  --m3-primary-container: 108 34 62;
+  --m3-on-primary-container: 255 217 229;
+  --m3-secondary: 224 184 198;
+  --m3-on-secondary: 66 32 46;
+  --m3-secondary-container: 84 44 60;
+  --m3-on-secondary-container: 252 216 228;
+  --m3-tertiary: 224 180 218;
+  --m3-on-tertiary: 64 26 60;
+  --m3-tertiary-container: 84 48 80;
+  --m3-on-tertiary-container: 248 220 244;
+  --m3-error: 255 180 171;
+  --m3-on-error: 105 0 5;
+  --m3-error-container: 147 0 10;
+  --m3-on-error-container: 255 218 214;
+}
+
+:root[data-palette='matcha'] {
+  color-scheme: light;
+  --m3-surface: 250 250 245;
+  --m3-surface-container-lowest: 255 255 255;
+  --m3-surface-container-low: 243 244 236;
+  --m3-surface-container: 236 238 227;
+  --m3-surface-container-high: 226 230 216;
+  --m3-on-surface: 28 30 23;
+  --m3-on-surface-variant: 74 78 65;
+  --m3-outline: 122 126 111;
+  --m3-outline-variant: 202 207 190;
+  --m3-primary: 82 114 48;
+  --m3-on-primary: 255 255 255;
+  --m3-primary-container: 220 236 196;
+  --m3-on-primary-container: 28 48 10;
+  --m3-secondary: 98 108 78;
+  --m3-on-secondary: 255 255 255;
+  --m3-secondary-container: 226 234 210;
+  --m3-on-secondary-container: 38 46 24;
+  --m3-tertiary: 158 104 30;
+  --m3-on-tertiary: 255 255 255;
+  --m3-tertiary-container: 252 228 190;
+  --m3-on-tertiary-container: 68 42 6;
+  --m3-error: 186 26 26;
+  --m3-on-error: 255 255 255;
+  --m3-error-container: 255 218 214;
+  --m3-on-error-container: 65 0 2;
+}
+
+.dark[data-palette='matcha'] {
+  color-scheme: dark;
+  --m3-surface: 17 19 14;
+  --m3-surface-container-lowest: 11 13 9;
+  --m3-surface-container-low: 25 28 21;
+  --m3-surface-container: 31 35 26;
+  --m3-surface-container-high: 42 47 36;
+  --m3-on-surface: 232 234 224;
+  --m3-on-surface-variant: 192 197 181;
+  --m3-outline: 140 146 130;
+  --m3-outline-variant: 67 73 59;
+  --m3-primary: 176 212 128;
+  --m3-on-primary: 34 52 12;
+  --m3-primary-container: 58 84 28;
+  --m3-on-primary-container: 222 240 194;
+  --m3-secondary: 196 206 176;
+  --m3-on-secondary: 44 52 30;
+  --m3-secondary-container: 60 70 46;
+  --m3-on-secondary-container: 226 234 210;
+  --m3-tertiary: 238 192 114;
+  --m3-on-tertiary: 68 44 8;
+  --m3-tertiary-container: 94 64 20;
+  --m3-on-tertiary-container: 255 228 184;
+  --m3-error: 255 180 171;
+  --m3-on-error: 105 0 5;
+  --m3-error-container: 147 0 10;
+  --m3-on-error-container: 255 218 214;
+}
+
+:root[data-palette='midnight'] {
+  color-scheme: light;
+  --m3-surface: 246 248 253;
+  --m3-surface-container-lowest: 255 255 255;
+  --m3-surface-container-low: 239 243 250;
+  --m3-surface-container: 231 237 247;
+  --m3-surface-container-high: 221 229 243;
+  --m3-on-surface: 22 27 38;
+  --m3-on-surface-variant: 68 77 96;
+  --m3-outline: 116 126 146;
+  --m3-outline-variant: 196 206 224;
+  --m3-primary: 43 92 178;
+  --m3-on-primary: 255 255 255;
+  --m3-primary-container: 213 228 255;
+  --m3-on-primary-container: 12 42 96;
+  --m3-secondary: 82 96 124;
+  --m3-on-secondary: 255 255 255;
+  --m3-secondary-container: 218 228 246;
+  --m3-on-secondary-container: 26 42 70;
+  --m3-tertiary: 120 84 166;
+  --m3-on-tertiary: 255 255 255;
+  --m3-tertiary-container: 234 221 255;
+  --m3-on-tertiary-container: 52 24 88;
+  --m3-error: 186 26 26;
+  --m3-on-error: 255 255 255;
+  --m3-error-container: 255 218 214;
+  --m3-on-error-container: 65 0 2;
+}
+
+.dark[data-palette='midnight'] {
+  color-scheme: dark;
+  --m3-surface: 13 17 24;
+  --m3-surface-container-lowest: 8 11 17;
+  --m3-surface-container-low: 20 25 35;
+  --m3-surface-container: 26 33 46;
+  --m3-surface-container-high: 36 45 62;
+  --m3-on-surface: 228 234 246;
+  --m3-on-surface-variant: 182 194 214;
+  --m3-outline: 132 145 168;
+  --m3-outline-variant: 60 72 94;
+  --m3-primary: 146 188 255;
+  --m3-on-primary: 10 42 94;
+  --m3-primary-container: 28 66 130;
+  --m3-on-primary-container: 214 230 255;
+  --m3-secondary: 184 198 224;
+  --m3-on-secondary: 30 44 70;
+  --m3-secondary-container: 44 60 90;
+  --m3-on-secondary-container: 218 230 250;
+  --m3-tertiary: 200 174 244;
+  --m3-on-tertiary: 52 24 90;
+  --m3-tertiary-container: 72 48 110;
+  --m3-on-tertiary-container: 236 224 255;
+  --m3-error: 255 180 171;
+  --m3-on-error: 105 0 5;
+  --m3-error-container: 147 0 10;
+  --m3-on-error-container: 255 218 214;
+}
+
+:root[data-palette='sunset'] {
+  color-scheme: light;
+  --m3-surface: 253 248 245;
+  --m3-surface-container-lowest: 255 255 255;
+  --m3-surface-container-low: 248 240 235;
+  --m3-surface-container: 243 232 225;
+  --m3-surface-container-high: 235 221 213;
+  --m3-on-surface: 34 26 22;
+  --m3-on-surface-variant: 88 73 65;
+  --m3-outline: 136 118 109;
+  --m3-outline-variant: 218 200 190;
+  --m3-primary: 176 76 46;
+  --m3-on-primary: 255 255 255;
+  --m3-primary-container: 255 219 206;
+  --m3-on-primary-container: 84 26 8;
+  --m3-secondary: 132 86 70;
+  --m3-on-secondary: 255 255 255;
+  --m3-secondary-container: 249 224 214;
+  --m3-on-secondary-container: 74 36 24;
+  --m3-tertiary: 156 100 24;
+  --m3-on-tertiary: 255 255 255;
+  --m3-tertiary-container: 254 230 192;
+  --m3-on-tertiary-container: 68 42 4;
+  --m3-error: 186 26 26;
+  --m3-on-error: 255 255 255;
+  --m3-error-container: 255 218 214;
+  --m3-on-error-container: 65 0 2;
+}
+
+.dark[data-palette='sunset'] {
+  color-scheme: dark;
+  --m3-surface: 22 16 14;
+  --m3-surface-container-lowest: 15 10 8;
+  --m3-surface-container-low: 31 23 20;
+  --m3-surface-container: 39 29 25;
+  --m3-surface-container-high: 51 39 34;
+  --m3-on-surface: 244 233 228;
+  --m3-on-surface-variant: 206 189 180;
+  --m3-outline: 154 137 128;
+  --m3-outline-variant: 80 65 58;
+  --m3-primary: 245 168 140;
+  --m3-on-primary: 82 26 10;
+  --m3-primary-container: 112 46 24;
+  --m3-on-primary-container: 255 220 206;
+  --m3-secondary: 224 188 174;
+  --m3-on-secondary: 68 38 28;
+  --m3-secondary-container: 88 52 40;
+  --m3-on-secondary-container: 250 224 214;
+  --m3-tertiary: 242 194 118;
+  --m3-on-tertiary: 70 44 6;
+  --m3-tertiary-container: 98 66 18;
+  --m3-on-tertiary-container: 255 232 190;
+  --m3-error: 255 180 171;
+  --m3-on-error: 105 0 5;
+  --m3-error-container: 147 0 10;
+  --m3-on-error-container: 255 218 214;
+}
+
 @layer base {
   html {
     @apply bg-surface;

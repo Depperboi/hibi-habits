@@ -14,6 +14,8 @@ export const STORAGE_KEYS = {
   voiceSessions: 'hibi_sessions_voice_v1',
   drawingData: 'hibi_drawing_v1',
   journalingCheckIns: 'hibi_journaling_v1',
+  dailyGoals: 'hibi_daily_goals_v1',
+  voicePitchPrefs: 'hibi_voice_pitch_v1',
   timerPrefix: 'hibi_timer_v1_',
 } as const
 

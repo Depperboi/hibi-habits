@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BackupRestoreModal } from './components/BackupRestoreModal'
 import { BottomNav } from './components/BottomNav'
+import { ThemePickerModal } from './components/ThemePickerModal'
+import { TodaySummaryModal } from './components/TodaySummaryModal'
 import { TopAppBar } from './components/TopAppBar'
+import { UpdateBanner } from './components/UpdateBanner'
 import { DrawingView } from './features/drawing/DrawingView'
 import { JapaneseView } from './features/japanese/JapaneseView'
 import { JournalingView } from './features/journaling/JournalingView'
@@ -33,9 +36,11 @@ function loadInitialTab(): TabId {
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(loadInitialTab)
   const [backupModalOpen, setBackupModalOpen] = useState(false)
+  const [themePickerOpen, setThemePickerOpen] = useState(false)
+  const [todaySummaryOpen, setTodaySummaryOpen] = useState(false)
   const [dataRevision, setDataRevision] = useState(0)
   const todayKey = useTodayKey()
-  const { theme, toggleTheme, palette, togglePalette, applyThemeSettings } = useTheme()
+  const { theme, setTheme, toggleTheme, palette, setPalette, applyThemeSettings } = useTheme()
   const timerStatuses = useTimerStatuses()
 
   const handleSelectTab = useCallback((tab: TabId) => {
@@ -44,13 +49,12 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'auto' })
   }, [])
 
-  const handleOpenBackup = useCallback(() => {
-    setBackupModalOpen(true)
-  }, [])
-
-  const handleCloseBackup = useCallback(() => {
-    setBackupModalOpen(false)
-  }, [])
+  const handleOpenBackup = useCallback(() => setBackupModalOpen(true), [])
+  const handleCloseBackup = useCallback(() => setBackupModalOpen(false), [])
+  const handleOpenThemePicker = useCallback(() => setThemePickerOpen(true), [])
+  const handleCloseThemePicker = useCallback(() => setThemePickerOpen(false), [])
+  const handleOpenTodaySummary = useCallback(() => setTodaySummaryOpen(true), [])
+  const handleCloseTodaySummary = useCallback(() => setTodaySummaryOpen(false), [])
 
   const handleBackupRestored = useCallback(
     (restoredTheme: ThemeMode | null, restoredPalette: ColorPalette | null) => {
@@ -87,8 +91,9 @@ export function App() {
         palette={palette}
         timerStatuses={timerStatuses}
         onToggleTheme={toggleTheme}
-        onTogglePalette={togglePalette}
+        onOpenThemePicker={handleOpenThemePicker}
         onOpenBackup={handleOpenBackup}
+        onOpenTodaySummary={handleOpenTodaySummary}
         onSelectTab={handleSelectTab}
       />
 
@@ -105,11 +110,31 @@ export function App() {
         {activeTab === 'voice' && <VoiceView todayKey={todayKey} />}
       </main>
 
+      <UpdateBanner />
+
       <BottomNav
         activeTab={activeTab}
         timerStatuses={timerStatuses}
         onSelectTab={handleSelectTab}
       />
+
+      {todaySummaryOpen && (
+        <TodaySummaryModal
+          todayKey={todayKey}
+          onSelectTab={handleSelectTab}
+          onClose={handleCloseTodaySummary}
+        />
+      )}
+
+      {themePickerOpen && (
+        <ThemePickerModal
+          theme={theme}
+          palette={palette}
+          onSelectTheme={setTheme}
+          onSelectPalette={setPalette}
+          onClose={handleCloseThemePicker}
+        />
+      )}
 
       {backupModalOpen && (
         <BackupRestoreModal

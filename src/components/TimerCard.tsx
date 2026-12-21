@@ -9,8 +9,31 @@ interface TimerCardProps {
   defaultMinutes: number
   presets: readonly number[]
   notePlaceholder?: string
+  quickNotes?: readonly string[]
   saveLabel?: string
   onSaveSession: (session: CapturedTimerSession, note?: string) => void
+}
+
+function toggleQuickNoteTag(current: string, tag: string): string {
+  const parts = current
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+  const lowerTag = tag.toLowerCase()
+  const exists = parts.some((p) => p.toLowerCase() === lowerTag)
+  const next = exists
+    ? parts.filter((p) => p.toLowerCase() !== lowerTag)
+    : [...parts, tag]
+  const joined = next.join(', ')
+  return joined.length <= 80 ? joined : current
+}
+
+function hasQuickNoteTag(current: string, tag: string): boolean {
+  const lowerTag = tag.toLowerCase()
+  return current
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .includes(lowerTag)
 }
 
 export const TimerCard = memo(function TimerCard({
@@ -18,6 +41,7 @@ export const TimerCard = memo(function TimerCard({
   defaultMinutes,
   presets,
   notePlaceholder,
+  quickNotes,
   saveLabel = 'Finish & Save',
   onSaveSession,
 }: TimerCardProps) {
@@ -173,7 +197,7 @@ export const TimerCard = memo(function TimerCard({
 
       {/* Optional session note field while active/paused/completed */}
       {notePlaceholder && timer.status !== 'idle' && (
-        <div className="mb-4">
+        <div className="mb-4 space-y-2">
           <input
             id={`timer-${habitId}-note`}
             type="text"
@@ -183,6 +207,28 @@ export const TimerCard = memo(function TimerCard({
             placeholder={notePlaceholder}
             className="h-11 w-full rounded-m3-md border border-outline-variant/80 bg-surface-lowest px-3.5 text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:border-primary focus:outline-none"
           />
+          {quickNotes && quickNotes.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {quickNotes.map((tag) => {
+                const active = hasQuickNoteTag(note, tag)
+                return (
+                  <button
+                    key={tag}
+                    id={`timer-${habitId}-tag-${tag.toLowerCase().replace(/\s+/g, '-')}`}
+                    type="button"
+                    onClick={() => setNote((prev) => toggleQuickNoteTag(prev, tag))}
+                    className={`h-7 rounded-full px-2.5 text-[11px] font-semibold ${
+                      active
+                        ? 'bg-primary-container text-on-primary-container'
+                        : 'border border-outline-variant/70 bg-surface-lowest text-on-surface-variant active:bg-surface-high'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 

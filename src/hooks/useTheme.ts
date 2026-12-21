@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ColorPalette, ThemeMode } from '../types/app'
+import { getThemeColorHex, isValidPalette } from '../utils/palettes'
 import { STORAGE_KEYS, readStorageString, writeStorageString } from '../utils/storage'
 
 function resolveInitialTheme(): ThemeMode {
@@ -15,7 +16,7 @@ function resolveInitialTheme(): ThemeMode {
 
 function resolveInitialPalette(): ColorPalette {
   const saved = readStorageString(STORAGE_KEYS.palette)
-  return saved === 'trans' ? 'trans' : 'sage'
+  return isValidPalette(saved) ? saved : 'sage'
 }
 
 export function useTheme() {
@@ -24,23 +25,16 @@ export function useTheme() {
 
   useEffect(() => {
     const isDark = theme === 'dark'
-    const isTrans = palette === 'trans'
     document.documentElement.classList.toggle('dark', isDark)
-    if (isTrans) {
-      document.documentElement.setAttribute('data-palette', 'trans')
-    } else {
+    if (palette === 'sage') {
       document.documentElement.removeAttribute('data-palette')
+    } else {
+      document.documentElement.setAttribute('data-palette', palette)
     }
     writeStorageString(STORAGE_KEYS.theme, theme)
     writeStorageString(STORAGE_KEYS.palette, palette)
 
-    const themeColor = isTrans
-      ? isDark
-        ? '#0F1217'
-        : '#F8FAFD'
-      : isDark
-        ? '#0F1412'
-        : '#F6F8F6'
+    const themeColor = getThemeColorHex(palette, theme)
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
       meta.remove()
     })
@@ -54,17 +48,20 @@ export function useTheme() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
   }, [])
 
-  const togglePalette = useCallback(() => {
-    setPalette((prev) => (prev === 'trans' ? 'sage' : 'trans'))
-  }, [])
-
   const applyThemeSettings = useCallback(
     (nextTheme: ThemeMode | null, nextPalette: ColorPalette | null) => {
       if (nextTheme) setTheme(nextTheme)
-      if (nextPalette) setPalette(nextPalette)
+      if (nextPalette && isValidPalette(nextPalette)) setPalette(nextPalette)
     },
     [],
   )
 
-  return { theme, toggleTheme, palette, togglePalette, applyThemeSettings }
+  return {
+    theme,
+    setTheme,
+    toggleTheme,
+    palette,
+    setPalette,
+    applyThemeSettings,
+  }
 }

@@ -3,6 +3,7 @@ import { SessionLog } from '../../components/SessionLog'
 import { StreakSummary } from '../../components/StreakSummary'
 import { TimerCard } from '../../components/TimerCard'
 import type { CapturedTimerSession } from '../../hooks/useAccurateTimer'
+import { useDailyGoal } from '../../hooks/useDailyGoals'
 import { useSessionHabit } from '../../hooks/useSessionHabit'
 import type { DateKey } from '../../types/habit'
 import { formatDurationCompact } from '../../utils/format'
@@ -15,6 +16,7 @@ interface ReadingViewProps {
 }
 
 export const ReadingView = memo(function ReadingView({ todayKey }: ReadingViewProps) {
+  const { goalMinutes, setGoalMinutes } = useDailyGoal('reading')
   const {
     sessions,
     activeDateKeys,
@@ -45,6 +47,12 @@ export const ReadingView = memo(function ReadingView({ todayKey }: ReadingViewPr
         todayKey={todayKey}
         secondaryLabel="Today"
         secondaryValue={todayTotalMs > 0 ? formatDurationCompact(todayTotalMs) : '0m'}
+        dailyGoal={{
+          idPrefix: 'reading',
+          todayTotalMs,
+          goalMinutes,
+          onChangeGoal: setGoalMinutes,
+        }}
       />
 
       <TimerCard

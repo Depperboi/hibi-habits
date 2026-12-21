@@ -11,6 +11,7 @@ interface SessionLogProps {
   todayKey: DateKey
   emptyMessage: string
   notePlaceholder?: string
+  quickNotes?: readonly string[]
   onDeleteSession: (id: string) => void
   onAddManualSession?: (minutes: number, note?: string) => void
 }
@@ -21,6 +22,27 @@ interface DayGroup {
   items: SessionEntry[]
 }
 
+function toggleManualTag(current: string, tag: string): string {
+  const parts = current
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+  const lower = tag.toLowerCase()
+  const next = parts.some((p) => p.toLowerCase() === lower)
+    ? parts.filter((p) => p.toLowerCase() !== lower)
+    : [...parts, tag]
+  const joined = next.join(', ')
+  return joined.length <= 80 ? joined : current
+}
+
+function hasManualTag(current: string, tag: string): boolean {
+  const lower = tag.toLowerCase()
+  return current
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .includes(lower)
+}
+
 export const SessionLog = memo(function SessionLog({
   idPrefix,
   title = 'Session Log',
@@ -28,6 +50,7 @@ export const SessionLog = memo(function SessionLog({
   todayKey,
   emptyMessage,
   notePlaceholder = 'Optional note',
+  quickNotes,
   onDeleteSession,
   onAddManualSession,
 }: SessionLogProps) {
@@ -120,6 +143,29 @@ export const SessionLog = memo(function SessionLog({
               />
             </div>
           </div>
+
+          {quickNotes && quickNotes.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {quickNotes.map((tag) => {
+                const active = hasManualTag(manualNote, tag)
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setManualNote((prev) => toggleManualTag(prev, tag))}
+                    className={`h-7 rounded-full px-2.5 text-[11px] font-semibold ${
+                      active
+                        ? 'bg-primary-container text-on-primary-container'
+                        : 'border border-outline-variant/70 bg-surface-lowest text-on-surface-variant active:bg-surface-high'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2">
             <button
               type="button"

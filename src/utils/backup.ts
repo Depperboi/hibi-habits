@@ -1,7 +1,14 @@
 import { sanitizeKotobashiState } from '../features/japanese/kotobashi/useKotobashiState'
 import type { KotobashiPersistedState } from '../features/japanese/kotobashi/types'
+import {
+  readDailyGoals,
+  sanitizeDailyGoals,
+  writeDailyGoals,
+  type DailyGoalMap,
+} from '../hooks/useDailyGoals'
 import type { ColorPalette, ThemeMode } from '../types/app'
 import type { DateKey, DrawingHabitData, SessionEntry } from '../types/habit'
+import { isValidPalette } from './palettes'
 import {
   STORAGE_KEYS,
   readStorageJson,
@@ -31,6 +38,7 @@ export interface HibiFullBackupData {
   drawingData: DrawingHabitData
   journalingCheckIns: DateKey[]
   kotobashiState: KotobashiPersistedState | null
+  dailyGoals: DailyGoalMap
   theme: ThemeMode | null
   palette: ColorPalette | null
   japaneseSubTab: 'study' | 'kotobashi' | null
@@ -93,8 +101,9 @@ export function buildCurrentHibiBackup(todayKey: DateKey): HibiFullBackupPayload
       readStorageJson<unknown>(STORAGE_KEYS.journalingCheckIns, []),
     ),
     kotobashiState,
+    dailyGoals: readDailyGoals(),
     theme: rawTheme === 'dark' || rawTheme === 'light' ? rawTheme : null,
-    palette: rawPalette === 'trans' || rawPalette === 'sage' ? rawPalette : null,
+    palette: isValidPalette(rawPalette) ? rawPalette : null,
     japaneseSubTab: rawSubTab === 'kotobashi' || rawSubTab === 'study' ? rawSubTab : null,
   }
 
@@ -130,8 +139,9 @@ export function parseHibiBackupFile(raw: unknown, todayKey: DateKey): ParsedHibi
       drawingData: sanitizeDrawingData(d.drawingData),
       journalingCheckIns: sanitizeDateKeyList(d.journalingCheckIns),
       kotobashiState,
+      dailyGoals: sanitizeDailyGoals(d.dailyGoals),
       theme: d.theme === 'dark' || d.theme === 'light' ? d.theme : null,
-      palette: d.palette === 'trans' || d.palette === 'sage' ? d.palette : null,
+      palette: isValidPalette(d.palette) ? d.palette : null,
       japaneseSubTab:
         d.japaneseSubTab === 'kotobashi' || d.japaneseSubTab === 'study'
           ? d.japaneseSubTab
@@ -194,6 +204,7 @@ export function applyParsedHibiBackup(parsed: ParsedHibiBackup): {
   writeStorageJson(STORAGE_KEYS.voiceSessions, data.voiceSessions)
   writeStorageJson(STORAGE_KEYS.drawingData, data.drawingData)
   writeStorageJson(STORAGE_KEYS.journalingCheckIns, data.journalingCheckIns)
+  writeDailyGoals(data.dailyGoals)
 
   if (data.kotobashiState) {
     writeStorageJson(STORAGE_KEYS.kotobashiState, data.kotobashiState)
