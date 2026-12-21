@@ -25,29 +25,31 @@
             (saved !== 'light' &&
               window.matchMedia &&
               window.matchMedia('(prefers-color-scheme: dark)').matches);
-          var isTrans = localStorage.getItem('hibi_palette_v1') === 'trans';
+          var palette = localStorage.getItem('hibi_palette_v1') || 'sage';
+          var colors = {
+            sage: ['#F6F8F6', '#0F1412'],
+            trans: ['#F8FAFD', '#0F1217'],
+            sakura: ['#FDF8FA', '#140E11'],
+            matcha: ['#FAFAF5', '#11130E'],
+            midnight: ['#F6F8FD', '#0D1118'],
+            sunset: ['#FDF8F5', '#16100E'],
+          };
+          if (!colors[palette]) palette = 'sage';
           if (isDark) {
             document.documentElement.classList.add('dark');
           }
-          if (isTrans) {
-            document.documentElement.setAttribute('data-palette', 'trans');
+          if (palette !== 'sage') {
+            document.documentElement.setAttribute('data-palette', palette);
           }
-          var themeColor = isTrans
-            ? isDark
-              ? '#0F1217'
-              : '#F8FAFD'
-            : isDark
-              ? '#0F1412'
-              : '#F6F8F6';
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
-            meta.setAttribute('content', themeColor);
+            meta.setAttribute('content', colors[palette][isDark ? 1 : 0]);
           }
         } catch (e) {}
       })();
     </script>
-    <script type="module" crossorigin src="./assets/index-BBqkjIBz.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/style-_G7sZ83_.css">
+    <script type="module" crossorigin src="./assets/index-n1EE8dF-.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/style-DPAza9zn.css">
   </head>
   <body>
     <div id="root"></div>

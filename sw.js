@@ -1,8 +1,8 @@
 /* Offline-first Service Worker for Hibi — Daily Habits.
  * CACHE_NAME and PRECACHE_PATHS are automatically populated at build time by vite.config.ts.
  */
-const CACHE_NAME = 'hibi-offline-386bd302f7';
-const PRECACHE_PATHS = ["assets/index-BBqkjIBz.js","assets/style-_G7sZ83_.css","data/kotobashi-3000.json","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","index.html","manifest.json"];
+const CACHE_NAME = 'hibi-offline-d1254fcfa1';
+const PRECACHE_PATHS = ["assets/index-n1EE8dF-.js","assets/style-DPAza9zn.css","data/kotobashi-3000.json","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","index.html","manifest.json"];
 
 function resolveScopeUrls(paths) {
   const scope = self.registration.scope;
@@ -18,8 +18,18 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(resolveScopeUrls(PRECACHE_PATHS)))
-      .then(() => self.skipWaiting()),
+      .then(() => {
+        if (!self.registration.active) {
+          return self.skipWaiting();
+        }
+      }),
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
