@@ -1,8 +1,8 @@
 /* Offline-first Service Worker for Hibi — Daily Habits.
  * CACHE_NAME and PRECACHE_PATHS are automatically populated at build time by vite.config.ts.
  */
-const CACHE_NAME = 'hibi-offline-d1254fcfa1';
-const PRECACHE_PATHS = ["assets/index-n1EE8dF-.js","assets/style-DPAza9zn.css","data/kotobashi-3000.json","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","index.html","manifest.json"];
+const CACHE_NAME = 'hibi-offline-5ead5b84a9';
+const PRECACHE_PATHS = ["assets/index-CdMxeXaa.js","assets/style-Cg4R2pBY.css","data/kotobashi-3000.json","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","index.html","manifest.json"];
 
 function resolveScopeUrls(paths) {
   const scope = self.registration.scope;
