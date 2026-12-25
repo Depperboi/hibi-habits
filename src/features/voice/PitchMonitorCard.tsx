@@ -53,12 +53,20 @@ function getCssRgba(varName: string, alpha: number, fallback: string): string {
   return val ? `rgb(${val} / ${alpha})` : fallback
 }
 
+type MicPermissionState = 'unknown' | 'prompt' | 'granted' | 'denied'
+
 export const PitchMonitorCard = memo(function PitchMonitorCard() {
   const [expanded, setExpanded] = useState(false)
   const [prefs, setPrefs] = useState<PitchPrefs>(loadPitchPrefs)
   const [listening, setListening] = useState(false)
+  const [requestingMic, setRequestingMic] = useState(false)
   const [playingTone, setPlayingTone] = useState(false)
-  const [micError, setMicError] = useState<string | null>(null)
+  const [micPermission, setMicPermission] = useState<MicPermissionState>('unknown')
+  const [micError, setMicError] = useState<{
+    title: string
+    detail?: string
+    needsSettings: boolean
+  } | null>(null)
   const [liveHz, setLiveHz] = useState<number | null>(null)
   const [medianHz, setMedianHz] = useState<number | null>(null)
   const [inTargetPct, setInTargetPct] = useState<number | null>(null)
@@ -83,6 +91,52 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     prefsRef.current = prefs
     writeStorageJson(STORAGE_KEYS.voicePitchPrefs, prefs)
   }, [prefs])
+
+  // Track live microphone permission state so returning from Chrome/Android Settings updates immediately.
+  useEffect(() => {
+    let active = true
+    let permStatus: PermissionStatus | null = null
+
+    const syncPermission = () => {
+      if (!navigator.permissions?.query) return
+      navigator.permissions
+        .query({ name: 'microphone' as PermissionName })
+        .then((status) => {
+          if (!active) return
+          const applyState = () => {
+            if (!active) return
+            const next = status.state as MicPermissionState
+            setMicPermission(next)
+            if (next === 'granted') {
+              setMicError(null)
+            }
+          }
+          applyState()
+          if (permStatus !== status) {
+            if (permStatus) permStatus.onchange = null
+            permStatus = status
+            status.onchange = applyState
+          }
+        })
+        .catch(() => {
+          // Some browsers don't support permissions.query for microphone.
+        })
+    }
+
+    syncPermission()
+    const handleWake = () => {
+      if (document.visibilityState === 'visible') syncPermission()
+    }
+    document.addEventListener('visibilitychange', handleWake)
+    window.addEventListener('focus', syncPermission)
+
+    return () => {
+      active = false
+      if (permStatus) permStatus.onchange = null
+      document.removeEventListener('visibilitychange', handleWake)
+      window.removeEventListener('focus', syncPermission)
+    }
+  }, [])
 
   const drawTrace = useCallback(() => {
     const canvas = canvasRef.current
@@ -211,22 +265,59 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
 
   const startListening = useCallback(async () => {
     setMicError(null)
+    if (!window.isSecureContext) {
+      setMicError({
+        title: 'Microphone requires a secure HTTPS page.',
+        detail: 'Open Hibi over HTTPS (depperboi.github.io/hibi-habits) to use the mic.',
+        needsSettings: false,
+      })
+      return
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setMicError('Microphone access is not supported in this browser.')
+      setMicError({
+        title: 'Microphone access is not available in this browser.',
+        detail: 'Try opening Hibi in Google Chrome on Android.',
+        needsSettings: false,
+      })
       return
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: true,
-          autoGainControl: false,
-        },
-      })
+    setRequestingMic(true)
 
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      const ctx = new AudioCtx()
+    // Create AudioContext synchronously inside the tap gesture so Android Chrome allows audio immediately after permission.
+    let ctx: AudioContext | null = null
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      ctx = new AudioCtx()
+    } catch {
+      ctx = null
+    }
+
+    try {
+      // Request simplest possible audio constraint so Android Chrome reliably triggers the native permission prompt.
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      setMicPermission('granted')
+
+      // Best-effort tuning after permission is granted (never blocks startup if unsupported on device).
+      const audioTrack = stream.getAudioTracks()[0]
+      if (audioTrack?.applyConstraints) {
+        audioTrack
+          .applyConstraints({
+            echoCancellation: false,
+            noiseSuppression: true,
+            autoGainControl: false,
+          })
+          .catch(() => {})
+      }
+
+      if (!ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+        ctx = new AudioCtx()
+      }
       if (ctx.state === 'suspended') {
         await ctx.resume()
       }
@@ -240,6 +331,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
       audioCtxRef.current = ctx
       recentWindowRef.current = []
       setListening(true)
+      setRequestingMic(false)
 
       const buffer = new Float32Array(analyser.fftSize)
       let lastUiUpdate = 0
@@ -248,7 +340,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
       const tick = (timestamp: number) => {
         if (!audioCtxRef.current) return
         analyser.getFloatTimeDomainData(buffer)
-        const reading = detectPitchYin(buffer, ctx.sampleRate)
+        const reading = detectPitchYin(buffer, ctx!.sampleRate)
 
         if (reading) {
           recentWindowRef.current.push(reading.hz)
@@ -305,11 +397,56 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
 
       rafRef.current = window.requestAnimationFrame(tick)
     } catch (err) {
+      if (ctx && ctx !== audioCtxRef.current) {
+        ctx.close().catch(() => {})
+      }
       stopListening()
-      if (err instanceof DOMException && err.name === 'NotAllowedError') {
-        setMicError('Microphone permission was denied. Allow mic access in browser settings to use the live pitch monitor.')
+      setRequestingMic(false)
+
+      const errName = err instanceof DOMException ? err.name : ''
+      const errMsg = err instanceof Error ? err.message : ''
+      const lowerMsg = errMsg.toLowerCase()
+
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        setMicPermission('denied')
+        if (lowerMsg.includes('system')) {
+          setMicError({
+            title: 'Android blocked microphone access for Chrome.',
+            detail:
+              'Enable Microphone in Android Settings → Apps → Chrome → Permissions → Microphone, then return and tap Retry.',
+            needsSettings: true,
+          })
+        } else if (lowerMsg.includes('dismiss')) {
+          setMicError({
+            title: 'Permission popup was dismissed.',
+            detail: 'Tap "Allow & Start Mic" again and choose "Allow" when prompted.',
+            needsSettings: false,
+          })
+        } else {
+          setMicError({
+            title: 'Microphone permission is blocked without a popup.',
+            detail:
+              'Android PWAs sometimes hide the first mic popup or inherit a blocked Chrome/Android setting. Follow the 2 steps below to unlock it.',
+            needsSettings: true,
+          })
+        }
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setMicError({
+          title: 'No microphone was found on this device.',
+          needsSettings: false,
+        })
+      } else if (errName === 'NotReadableError' || errName === 'AbortError') {
+        setMicError({
+          title: 'Microphone is busy in another app.',
+          detail: 'Close any call or audio recorder using the mic, then try again.',
+          needsSettings: false,
+        })
       } else {
-        setMicError('Could not start microphone pitch monitor on this device.')
+        setMicError({
+          title: 'Could not start microphone pitch monitor.',
+          detail: errMsg || undefined,
+          needsSettings: true,
+        })
       }
     }
   }, [drawTrace, stopListening])
@@ -339,7 +476,10 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
 
       toneNodesRef.current = { ctx, osc, gain, stopTimer }
     } catch {
-      setMicError('Could not play reference tone in this browser.')
+      setMicError({
+        title: 'Could not play reference tone in this browser.',
+        needsSettings: false,
+      })
     }
   }, [playingTone, stopTone])
 
@@ -431,12 +571,63 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
 
       {expanded && (
         <div className="space-y-3.5 border-t border-outline-variant/40 p-4">
-          {micError && (
+          {micPermission === 'prompt' && !micError && !listening && (
+            <div className="flex items-center justify-between gap-2.5 rounded-m3-md bg-primary-container/60 px-3 py-2.5 text-xs text-on-primary-container">
+              <span>
+                Tap <strong>Allow &amp; Start Mic</strong> below to trigger Android&apos;s
+                microphone permission popup.
+              </span>
+            </div>
+          )}
+
+          {(micError || micPermission === 'denied') && !listening && (
             <div
               role="alert"
-              className="rounded-m3-md bg-error-container px-3 py-2 text-xs font-medium text-on-error-container"
+              className="space-y-2.5 rounded-m3-md border border-error/35 bg-error-container/85 p-3 text-xs text-on-error-container"
             >
-              {micError}
+              <div>
+                <p className="font-semibold">
+                  {micError?.title ?? 'Microphone permission is currently blocked.'}
+                </p>
+                <p className="mt-1 leading-relaxed opacity-90">
+                  {micError?.detail ??
+                    'Chrome/Android will not show the mic popup again until Microphone is allowed in settings.'}
+                </p>
+              </div>
+
+              {(micError?.needsSettings ?? true) && (
+                <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed opacity-95">
+                  <li>
+                    Check <strong>Android Settings → Apps → Chrome → Permissions → Microphone</strong>{' '}
+                    and set it to <strong>Allow while using the app</strong>.
+                  </li>
+                  <li>
+                    Or open Hibi in <strong>Chrome</strong>, tap the settings icon next to the
+                    address bar → <strong>Permissions → Microphone → Allow</strong>, then return
+                    here.
+                  </li>
+                </ol>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  id="voice-pitch-retry-btn"
+                  type="button"
+                  disabled={requestingMic}
+                  onClick={startListening}
+                  className="inline-flex h-8 items-center rounded-full bg-error px-3 text-[11px] font-semibold text-on-error active:opacity-90 disabled:opacity-50"
+                >
+                  {requestingMic ? 'Requesting...' : 'Request Mic Again'}
+                </button>
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : './'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center rounded-full bg-surface-lowest px-3 text-[11px] font-semibold text-on-surface active:opacity-85"
+                >
+                  Open in Chrome
+                </a>
+              </div>
             </div>
           )}
 
@@ -550,15 +741,24 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
             <button
               id="voice-pitch-mic-btn"
               type="button"
+              disabled={requestingMic}
               onClick={listening ? stopListening : startListening}
-              className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold active:opacity-90 ${
+              className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold active:opacity-90 disabled:opacity-60 ${
                 listening
                   ? 'bg-tertiary-container text-on-tertiary-container'
                   : 'bg-primary text-on-primary'
               }`}
             >
               <VoiceIcon size={16} filled={listening} />
-              <span>{listening ? 'Stop Mic' : 'Start Mic'}</span>
+              <span>
+                {listening
+                  ? 'Stop Mic'
+                  : requestingMic
+                    ? 'Requesting...'
+                    : micPermission === 'prompt'
+                      ? 'Allow & Start Mic'
+                      : 'Start Mic'}
+              </span>
             </button>
 
             <button
