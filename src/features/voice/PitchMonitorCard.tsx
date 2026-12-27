@@ -3,7 +3,7 @@ import { ChevronDownIcon, ResetIcon, VoiceIcon, VolumeIcon } from '../../compone
 import { STORAGE_KEYS, readStorageJson, writeStorageJson } from '../../utils/storage'
 import {
   PITCH_PRESETS,
-  computeMedian,
+  SpeechPitchTracker,
   detectPitchYin,
   hzToNoteInfo,
 } from './pitchDetector'
@@ -14,15 +14,21 @@ interface PitchPrefs {
   toneHz: number
 }
 
+interface TracePoint {
+  hz: number
+  fry: boolean
+}
+
 const DEFAULT_PITCH_PREFS: PitchPrefs = {
   minHz: 165,
   maxHz: 255,
   toneHz: 200,
 }
 
-const TRACE_MIN_HZ = 75
+const TRACE_MIN_HZ = 60
 const TRACE_MAX_HZ = 340
-const MAX_TRACE_POINTS = 96
+const MAX_TRACE_POINTS = 100
+const ANALYSIS_INTERVAL_MS = 32
 
 function loadPitchPrefs(): PitchPrefs {
   const raw = readStorageJson<unknown>(STORAGE_KEYS.voicePitchPrefs, null)
@@ -68,6 +74,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     needsSettings: boolean
   } | null>(null)
   const [liveHz, setLiveHz] = useState<number | null>(null)
+  const [liveFry, setLiveFry] = useState(false)
   const [medianHz, setMedianHz] = useState<number | null>(null)
   const [inTargetPct, setInTargetPct] = useState<number | null>(null)
   const [sampleCount, setSampleCount] = useState(0)
@@ -76,9 +83,8 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
   const audioCtxRef = useRef<AudioContext | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const rafRef = useRef<number | null>(null)
-  const recentWindowRef = useRef<number[]>([])
-  const sessionSamplesRef = useRef<number[]>([])
-  const tracePointsRef = useRef<(number | null)[]>([])
+  const trackerRef = useRef<SpeechPitchTracker>(new SpeechPitchTracker())
+  const tracePointsRef = useRef<(TracePoint | null)[]>([])
   const prefsRef = useRef(prefs)
   const toneNodesRef = useRef<{
     ctx: AudioContext
@@ -181,23 +187,65 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     ctx.stroke()
     ctx.setLineDash([])
 
+    // Subtle target Hz edge labels
+    ctx.fillStyle = getCssRgba('--m3-on-surface-variant', 0.65, 'rgba(110, 120, 115, 0.65)')
+    ctx.font = '600 9px system-ui, -apple-system, sans-serif'
+    ctx.fillText(`${maxHz}`, 5, Math.max(10, yTop - 3))
+    ctx.fillText(`${minHz}`, 5, Math.min(cssHeight - 3, yBottom + 10))
+
     const points = tracePointsRef.current
     if (points.length > 0) {
       const primaryColor = getCssRgb('--m3-primary', '#1d6b58')
       const tertiaryColor = getCssRgb('--m3-tertiary', '#945623')
+      const fryColor = getCssRgba('--m3-outline', 0.85, 'rgba(130, 140, 135, 0.85)')
       const stepX = cssWidth / Math.max(1, MAX_TRACE_POINTS - 1)
       const startX = cssWidth - (points.length - 1) * stepX
 
-      for (let i = 0; i < points.length; i++) {
-        const hz = points[i]
-        if (hz === null) continue
-        const x = startX + i * stepX
-        const y = hzToY(hz)
-        const inBand = hz >= minHz && hz <= maxHz
-        ctx.fillStyle = inBand ? primaryColor : tertiaryColor
+      ctx.lineWidth = 2.4
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+
+      // Draw smooth connected line segments across consecutive modal voiced frames
+      for (let i = 1; i < points.length; i++) {
+        const prev = points[i - 1]
+        const curr = points[i]
+        if (!prev || !curr) continue
+        if (prev.fry || curr.fry) continue
+        const x1 = startX + (i - 1) * stepX
+        const y1 = hzToY(prev.hz)
+        const x2 = startX + i * stepX
+        const y2 = hzToY(curr.hz)
+        const inBand = curr.hz >= minHz && curr.hz <= maxHz
+        ctx.strokeStyle = inBand ? primaryColor : tertiaryColor
         ctx.beginPath()
-        ctx.arc(x, y, 2.4, 0, Math.PI * 2)
-        ctx.fill()
+        ctx.moveTo(x1, y1)
+        ctx.lineTo(x2, y2)
+        ctx.stroke()
+      }
+
+      // Draw crisp endpoint/isolated dots and soft vocal-fry dots
+      for (let i = 0; i < points.length; i++) {
+        const pt = points[i]
+        if (!pt) continue
+        const x = startX + i * stepX
+        const y = hzToY(pt.hz)
+        if (pt.fry) {
+          ctx.fillStyle = fryColor
+          ctx.beginPath()
+          ctx.arc(x, y, 2.2, 0, Math.PI * 2)
+          ctx.fill()
+        } else {
+          const prev = i > 0 ? points[i - 1] : null
+          const next = i < points.length - 1 ? points[i + 1] : null
+          const isolated = (!prev || prev.fry) && (!next || next.fry)
+          if (isolated) {
+            const inBand = pt.hz >= minHz && pt.hz <= maxHz
+            ctx.fillStyle = inBand ? primaryColor : tertiaryColor
+            ctx.beginPath()
+            ctx.arc(x, y, 2.3, 0, Math.PI * 2)
+            ctx.fill()
+          }
+        }
       }
     }
 
@@ -226,9 +274,10 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
       audioCtxRef.current.close().catch(() => {})
       audioCtxRef.current = null
     }
-    recentWindowRef.current = []
+    trackerRef.current.resetPhrase()
     setListening(false)
     setLiveHz(null)
+    setLiveFry(false)
   }, [])
 
   const stopTone = useCallback(() => {
@@ -300,13 +349,13 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       setMicPermission('granted')
 
-      // Best-effort tuning after permission is granted (never blocks startup if unsupported on device).
+      // Disable phone-call DSP after grant so word onsets and harmonics stay clean for speech pitch tracking.
       const audioTrack = stream.getAudioTracks()[0]
       if (audioTrack?.applyConstraints) {
         audioTrack
           .applyConstraints({
             echoCancellation: false,
-            noiseSuppression: true,
+            noiseSuppression: false,
             autoGainControl: false,
           })
           .catch(() => {})
@@ -322,62 +371,73 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         await ctx.resume()
       }
 
+      // Speech bandpass chain: strips sub-60Hz rumble/50Hz hum and >950Hz sibilance/consonant hiss before YIN.
       const source = ctx.createMediaStreamSource(stream)
+      const highpass = ctx.createBiquadFilter()
+      highpass.type = 'highpass'
+      highpass.frequency.value = 60
+      highpass.Q.value = 0.7
+
+      const lowpass = ctx.createBiquadFilter()
+      lowpass.type = 'lowpass'
+      lowpass.frequency.value = 950
+      lowpass.Q.value = 0.7
+
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 2048
-      source.connect(analyser)
+
+      source.connect(highpass)
+      highpass.connect(lowpass)
+      lowpass.connect(analyser)
 
       streamRef.current = stream
       audioCtxRef.current = ctx
-      recentWindowRef.current = []
       setListening(true)
       setRequestingMic(false)
 
       const buffer = new Float32Array(analyser.fftSize)
+      let lastAnalysisAt = 0
       let lastUiUpdate = 0
       let lastTracePush = 0
 
       const tick = (timestamp: number) => {
         if (!audioCtxRef.current) return
-        analyser.getFloatTimeDomainData(buffer)
-        const reading = detectPitchYin(buffer, ctx!.sampleRate)
+        if (timestamp - lastAnalysisAt < ANALYSIS_INTERVAL_MS) {
+          rafRef.current = window.requestAnimationFrame(tick)
+          return
+        }
+        lastAnalysisAt = timestamp
 
-        if (reading) {
-          recentWindowRef.current.push(reading.hz)
-          if (recentWindowRef.current.length > 5) {
-            recentWindowRef.current.shift()
-          }
-          const smoothed = computeMedian(recentWindowRef.current)
-          if (smoothed !== null && timestamp - lastTracePush >= 70) {
+        analyser.getFloatTimeDomainData(buffer)
+        const tracker = trackerRef.current
+        const reading = detectPitchYin(buffer, ctx!.sampleRate, {
+          minHz: 60,
+          maxHz: 420,
+          prevHz: tracker.getLastStableHz(),
+        })
+        const frame = tracker.push(reading, timestamp, prefsRef.current.minHz)
+
+        if (frame.hz !== null) {
+          if (timestamp - lastTracePush >= 65) {
             lastTracePush = timestamp
-            tracePointsRef.current.push(smoothed)
+            tracePointsRef.current.push({ hz: frame.hz, fry: frame.isVocalFry })
             if (tracePointsRef.current.length > MAX_TRACE_POINTS) {
               tracePointsRef.current.shift()
-            }
-            sessionSamplesRef.current.push(smoothed)
-            if (sessionSamplesRef.current.length > 600) {
-              sessionSamplesRef.current.shift()
             }
             drawTrace()
           }
 
-          if (smoothed !== null && timestamp - lastUiUpdate >= 90) {
+          if (timestamp - lastUiUpdate >= 85) {
             lastUiUpdate = timestamp
-            const rounded = Math.round(smoothed)
-            setLiveHz(rounded)
-            const samples = sessionSamplesRef.current
-            const med = computeMedian(samples)
-            setMedianHz(med !== null ? Math.round(med) : null)
-            const { minHz, maxHz } = prefsRef.current
-            let inside = 0
-            for (const s of samples) {
-              if (s >= minHz && s <= maxHz) inside++
-            }
-            setInTargetPct(samples.length > 0 ? Math.round((inside / samples.length) * 100) : null)
-            setSampleCount(samples.length)
+            setLiveHz(frame.hz)
+            setLiveFry(frame.isVocalFry)
+            const stats = tracker.getStats(prefsRef.current.minHz, prefsRef.current.maxHz)
+            setMedianHz(stats.medianHz)
+            setInTargetPct(stats.inTargetPct)
+            setSampleCount(stats.sampleCount + stats.fryCount)
           }
         } else {
-          if (timestamp - lastTracePush >= 120) {
+          if (timestamp - lastTracePush >= 65) {
             lastTracePush = timestamp
             tracePointsRef.current.push(null)
             if (tracePointsRef.current.length > MAX_TRACE_POINTS) {
@@ -387,8 +447,8 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
           }
           if (timestamp - lastUiUpdate >= 220) {
             lastUiUpdate = timestamp
-            recentWindowRef.current = []
             setLiveHz(null)
+            setLiveFry(false)
           }
         }
 
@@ -484,11 +544,12 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
   }, [playingTone, stopTone])
 
   const handleResetSessionStats = () => {
-    sessionSamplesRef.current = []
+    trackerRef.current.reset()
     tracePointsRef.current = []
     setMedianHz(null)
     setInTargetPct(null)
     setSampleCount(0)
+    setLiveFry(false)
     drawTrace()
   }
 
@@ -500,17 +561,23 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         ? Math.max(80, Math.min(340, Math.round(toneHz)))
         : Math.round((safeMin + safeMax) / 2)
     setPrefs({ minHz: safeMin, maxHz: safeMax, toneHz: safeTone })
+    const stats = trackerRef.current.getStats(safeMin, safeMax)
+    setMedianHz(stats.medianHz)
+    setInTargetPct(stats.inTargetPct)
+    setSampleCount(stats.sampleCount + stats.fryCount)
   }
 
   const noteInfo = liveHz !== null ? hzToNoteInfo(liveHz) : null
   const zoneStatus =
     liveHz === null
       ? 'idle'
-      : liveHz < prefs.minHz
-        ? 'low'
-        : liveHz > prefs.maxHz
-          ? 'high'
-          : 'in'
+      : liveFry
+        ? 'fry'
+        : liveHz < prefs.minHz
+          ? 'low'
+          : liveHz > prefs.maxHz
+            ? 'high'
+            : 'in'
 
   const gaugeRatio =
     liveHz === null
@@ -653,20 +720,24 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
                 className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                   zoneStatus === 'in'
                     ? 'bg-primary-container text-on-primary-container'
-                    : zoneStatus === 'low' || zoneStatus === 'high'
-                      ? 'bg-tertiary-container text-on-tertiary-container'
-                      : 'bg-surface-container text-on-surface-variant'
+                    : zoneStatus === 'fry'
+                      ? 'bg-surface-high text-on-surface-variant'
+                      : zoneStatus === 'low' || zoneStatus === 'high'
+                        ? 'bg-tertiary-container text-on-tertiary-container'
+                        : 'bg-surface-container text-on-surface-variant'
                 }`}
               >
                 {zoneStatus === 'in'
                   ? 'In target ✓'
-                  : zoneStatus === 'low'
-                    ? 'Below target ↓'
-                    : zoneStatus === 'high'
-                      ? 'Above target ↑'
-                      : listening
-                        ? 'Speak naturally...'
-                        : 'Mic off'}
+                  : zoneStatus === 'fry'
+                    ? 'Vocal fry · add airflow'
+                    : zoneStatus === 'low'
+                      ? 'Below target ↓'
+                      : zoneStatus === 'high'
+                        ? 'Above target ↑'
+                        : listening
+                          ? 'Speak naturally...'
+                          : 'Mic off'}
               </span>
             </div>
 
@@ -683,7 +754,11 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
                 {gaugeRatio !== null && (
                   <div
                     className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface-lowest ${
-                      zoneStatus === 'in' ? 'bg-primary' : 'bg-tertiary'
+                      zoneStatus === 'in'
+                        ? 'bg-primary'
+                        : zoneStatus === 'fry'
+                          ? 'bg-outline'
+                          : 'bg-tertiary'
                     }`}
                     style={{ left: `${gaugeRatio * 100}%` }}
                   />

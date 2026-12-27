@@ -17,6 +17,17 @@ export interface PitchPreset {
   defaultToneHz: number
 }
 
+export interface YinOptions {
+  minHz?: number
+  maxHz?: number
+  prevHz?: number | null
+}
+
+export interface TrackedPitchFrame {
+  hz: number | null
+  isVocalFry: boolean
+}
+
 export const PITCH_PRESETS: readonly PitchPreset[] = [
   {
     id: 'feminine',
@@ -43,6 +54,11 @@ export const PITCH_PRESETS: readonly PitchPreset[] = [
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
 
+// Reusable scratch buffers to keep mobile frame analysis allocation-free.
+let scratchCentered = new Float32Array(0)
+let scratchDiff = new Float32Array(0)
+let scratchCmnd = new Float32Array(0)
+
 export function hzToNoteInfo(hz: number): NoteInfo {
   const exactMidi = 69 + 12 * Math.log2(hz / 440)
   const nearestMidi = Math.round(exactMidi)
@@ -55,6 +71,11 @@ export function hzToNoteInfo(hz: number): NoteInfo {
   }
 }
 
+export function semitoneDistance(aHz: number, bHz: number): number {
+  if (aHz <= 0 || bHz <= 0) return Infinity
+  return Math.abs(12 * Math.log2(aHz / bHz))
+}
+
 export function computeMedian(values: readonly number[]): number | null {
   if (values.length === 0) return null
   const sorted = [...values].sort((a, b) => a - b)
@@ -63,55 +84,120 @@ export function computeMedian(values: readonly number[]): number | null {
   return (sorted[mid - 1] + sorted[mid]) / 2
 }
 
+function refineTauParabolic(cmnd: Float32Array, tau: number, maxTau: number): number {
+  if (tau <= 1 || tau >= maxTau) return tau
+  const s0 = cmnd[tau - 1]
+  const s1 = cmnd[tau]
+  const s2 = cmnd[tau + 1]
+  const denom = 2 * (2 * s1 - s2 - s0)
+  if (Math.abs(denom) <= 1e-6) return tau
+  const shift = (s2 - s0) / denom
+  return Math.abs(shift) < 1 ? tau + shift : tau
+}
+
+function findLocalMinimumTau(
+  cmnd: Float32Array,
+  centerTau: number,
+  radius: number,
+  minTau: number,
+  maxTau: number,
+): { tau: number; val: number } | null {
+  const lo = Math.max(minTau, Math.floor(centerTau - radius))
+  const hi = Math.min(maxTau, Math.ceil(centerTau + radius))
+  if (lo > hi) return null
+  let bestTau = lo
+  let bestVal = cmnd[lo]
+  for (let t = lo + 1; t <= hi; t++) {
+    if (cmnd[t] < bestVal) {
+      bestVal = cmnd[t]
+      bestTau = t
+    }
+  }
+  return { tau: bestTau, val: bestVal }
+}
+
 /**
- * YIN fundamental frequency estimator tuned for human speech (65 Hz - 480 Hz).
- * Runs 100% locally in real time without recording or leaving the device.
+ * Speech-tuned YIN fundamental frequency estimator (60 Hz - 420 Hz) with DC removal,
+ * unvoiced consonant ZCR gating, and octave-error suppression.
  */
 export function detectPitchYin(
   buffer: Float32Array,
   sampleRate: number,
-  minHz = 65,
-  maxHz = 480,
+  options: YinOptions = {},
 ): PitchReading | null {
+  const minHz = options.minHz ?? 60
+  const maxHz = options.maxHz ?? 420
+  const prevHz = options.prevHz ?? null
+
   const n = buffer.length
   const half = Math.floor(n / 2)
   if (half < 64 || sampleRate <= 0) return null
 
-  let sumSq = 0
-  for (let i = 0; i < n; i++) {
-    const s = buffer[i]
-    sumSq += s * s
+  if (scratchCentered.length !== n) {
+    scratchCentered = new Float32Array(n)
   }
+
+  // Remove DC offset so microphone bias doesn't distort RMS or YIN differences.
+  let mean = 0
+  for (let i = 0; i < n; i++) {
+    mean += buffer[i]
+  }
+  mean /= n
+
+  let sumSq = 0
+  let zeroCrossings = 0
+  let prevSample = buffer[0] - mean
+  scratchCentered[0] = prevSample
+  sumSq += prevSample * prevSample
+
+  for (let i = 1; i < n; i++) {
+    const s = buffer[i] - mean
+    scratchCentered[i] = s
+    sumSq += s * s
+    if ((s >= 0 && prevSample < 0) || (s < 0 && prevSample >= 0)) {
+      zeroCrossings++
+    }
+    prevSample = s
+  }
+
   const rms = Math.sqrt(sumSq / n)
-  if (rms < 0.011) return null
+  if (rms < 0.013) return null
+
+  // Reject sharp unvoiced fricatives/sibilants (s, sh, f, t, k) that have high zero-crossing rates.
+  const zcr = zeroCrossings / (n - 1)
+  if (zcr > 0.2) return null
 
   const minTau = Math.max(2, Math.floor(sampleRate / maxHz))
   const maxTau = Math.min(half - 1, Math.ceil(sampleRate / minHz))
   if (maxTau <= minTau + 2) return null
 
-  const diff = new Float32Array(maxTau + 1)
+  const needed = maxTau + 1
+  if (scratchDiff.length < needed) {
+    scratchDiff = new Float32Array(needed)
+    scratchCmnd = new Float32Array(needed)
+  }
+
   for (let tau = 1; tau <= maxTau; tau++) {
     let sum = 0
     for (let j = 0; j < half; j++) {
-      const delta = buffer[j] - buffer[j + tau]
+      const delta = scratchCentered[j] - scratchCentered[j + tau]
       sum += delta * delta
     }
-    diff[tau] = sum
+    scratchDiff[tau] = sum
   }
 
-  const cmnd = new Float32Array(maxTau + 1)
-  cmnd[0] = 1
+  scratchCmnd[0] = 1
   let runningSum = 0
   for (let tau = 1; tau <= maxTau; tau++) {
-    runningSum += diff[tau]
-    cmnd[tau] = runningSum > 0 ? (diff[tau] * tau) / runningSum : 1
+    runningSum += scratchDiff[tau]
+    scratchCmnd[tau] = runningSum > 0 ? (scratchDiff[tau] * tau) / runningSum : 1
   }
 
-  const threshold = 0.16
+  const threshold = 0.14
   let tauEstimate = -1
   for (let tau = minTau; tau <= maxTau; tau++) {
-    if (cmnd[tau] < threshold) {
-      while (tau + 1 <= maxTau && cmnd[tau + 1] < cmnd[tau]) {
+    if (scratchCmnd[tau] < threshold) {
+      while (tau + 1 <= maxTau && scratchCmnd[tau + 1] < scratchCmnd[tau]) {
         tau++
       }
       tauEstimate = tau
@@ -121,10 +207,10 @@ export function detectPitchYin(
 
   if (tauEstimate === -1) {
     let bestTau = -1
-    let bestVal = 0.24
+    let bestVal = 0.19
     for (let tau = minTau; tau <= maxTau; tau++) {
-      if (cmnd[tau] < bestVal) {
-        bestVal = cmnd[tau]
+      if (scratchCmnd[tau] < bestVal) {
+        bestVal = scratchCmnd[tau]
         bestTau = tau
       }
     }
@@ -132,27 +218,189 @@ export function detectPitchYin(
     tauEstimate = bestTau
   }
 
-  // Parabolic interpolation around tauEstimate for sub-sample accuracy.
-  let betterTau = tauEstimate
-  if (tauEstimate > 1 && tauEstimate < maxTau) {
-    const s0 = cmnd[tauEstimate - 1]
-    const s1 = cmnd[tauEstimate]
-    const s2 = cmnd[tauEstimate + 1]
-    const denom = 2 * (2 * s1 - s2 - s0)
-    if (Math.abs(denom) > 1e-6) {
-      const shift = (s2 - s0) / denom
-      if (Math.abs(shift) < 1) {
-        betterTau = tauEstimate + shift
+  // Guard against octave-up locking onto the 2nd harmonic: only check 2*tau when tauEstimate has
+  // noticeable odd-harmonic residual (> 0.03) and 2*tau is substantially cleaner.
+  const doubleTau = tauEstimate * 2
+  const primaryVal = scratchCmnd[tauEstimate]
+  if (primaryVal > 0.03 && doubleTau <= maxTau - 2) {
+    const subMin = findLocalMinimumTau(scratchCmnd, doubleTau, 3, minTau, maxTau)
+    if (subMin && subMin.val < primaryVal * 0.55 && primaryVal - subMin.val > 0.025) {
+      tauEstimate = subMin.tau
+    }
+  }
+
+  // Temporal continuity hint: if candidate jumped roughly an octave from prevHz, prefer the continuous lag if clean.
+  if (prevHz && prevHz >= minHz && prevHz <= maxHz) {
+    const candHz = sampleRate / tauEstimate
+    const ratio = candHz / prevHz
+    const looksOctaveError = (ratio > 1.8 && ratio < 2.22) || (ratio > 0.45 && ratio < 0.56)
+    if (looksOctaveError) {
+      const expectedTau = sampleRate / prevHz
+      const contMin = findLocalMinimumTau(
+        scratchCmnd,
+        expectedTau,
+        Math.max(4, Math.round(expectedTau * 0.14)),
+        minTau,
+        maxTau,
+      )
+      if (contMin && contMin.val < 0.19) {
+        tauEstimate = contMin.tau
       }
     }
   }
 
+  const betterTau = refineTauParabolic(scratchCmnd, tauEstimate, maxTau)
   const hz = sampleRate / betterTau
   if (!Number.isFinite(hz) || hz < minHz || hz > maxHz) return null
 
   return {
     hz,
-    clarity: Math.max(0, Math.min(1, 1 - cmnd[tauEstimate])),
+    clarity: Math.max(0, Math.min(1, 1 - scratchCmnd[tauEstimate])),
     rms,
+  }
+}
+
+/**
+ * Stateful speech pitch smoother that filters out single-frame consonant clicks,
+ * suppresses transient octave spikes, gently smooths intonation contours,
+ * and flags low vocal fry separately from modal speaking pitch.
+ */
+export class SpeechPitchTracker {
+  private lastVoicedAtMs = 0
+  private recentWindow: number[] = []
+  private smoothedHz: number | null = null
+  private pending: { hz: number; count: number; lastMs: number } | null = null
+  private speakingSamples: number[] = []
+  private fryCount = 0
+
+  reset(): void {
+    this.resetPhrase()
+    this.speakingSamples = []
+    this.fryCount = 0
+  }
+
+  resetPhrase(): void {
+    this.lastVoicedAtMs = 0
+    this.recentWindow = []
+    this.smoothedHz = null
+    this.pending = null
+  }
+
+  getLastStableHz(): number | null {
+    return this.smoothedHz
+  }
+
+  getStats(minHz: number, maxHz: number): {
+    medianHz: number | null
+    inTargetPct: number | null
+    sampleCount: number
+    fryCount: number
+  } {
+    const samples = this.speakingSamples
+    const med = computeMedian(samples)
+    let inside = 0
+    for (const s of samples) {
+      if (s >= minHz && s <= maxHz) inside++
+    }
+    return {
+      medianHz: med !== null ? Math.round(med) : null,
+      inTargetPct: samples.length > 0 ? Math.round((inside / samples.length) * 100) : null,
+      sampleCount: samples.length,
+      fryCount: this.fryCount,
+    }
+  }
+
+  push(reading: PitchReading | null, nowMs: number, targetMinHz: number): TrackedPitchFrame {
+    if (this.smoothedHz !== null && nowMs - this.lastVoicedAtMs > 240) {
+      this.recentWindow = []
+      this.smoothedHz = null
+      this.pending = null
+    }
+
+    if (!reading) {
+      return { hz: null, isVocalFry: false }
+    }
+
+    // 1) Phrase onset confirmation: require 2 consecutive nearby voiced frames to ignore plosive pops.
+    if (this.smoothedHz === null) {
+      if (
+        this.pending &&
+        nowMs - this.pending.lastMs <= 160 &&
+        semitoneDistance(reading.hz, this.pending.hz) <= 5
+      ) {
+        const initHz = (this.pending.hz + reading.hz) / 2
+        this.pending = null
+        this.smoothedHz = initHz
+        this.recentWindow = [initHz]
+        this.lastVoicedAtMs = nowMs
+      } else {
+        this.pending = { hz: reading.hz, count: 1, lastMs: nowMs }
+        return { hz: null, isVocalFry: false }
+      }
+    } else {
+      // 2) Large jump / octave-spike guard: hold sudden >6.5-semitone jumps until 2 consecutive frames confirm.
+      if (semitoneDistance(reading.hz, this.smoothedHz) > 6.5) {
+        if (
+          this.pending &&
+          nowMs - this.pending.lastMs <= 160 &&
+          semitoneDistance(reading.hz, this.pending.hz) <= 4
+        ) {
+          // Confirmed genuine pitch shift (e.g. expressive inflection or drop into vocal fry).
+          const confirmed = (this.pending.hz + reading.hz) / 2
+          this.pending = null
+          this.recentWindow = [confirmed]
+          this.smoothedHz = confirmed
+          this.lastVoicedAtMs = nowMs
+        } else {
+          this.pending = { hz: reading.hz, count: 1, lastMs: nowMs }
+          return {
+            hz: Math.round(this.smoothedHz),
+            isVocalFry: this.classifyVocalFry(this.smoothedHz, targetMinHz),
+          }
+        }
+      } else {
+        this.pending = null
+        this.recentWindow.push(reading.hz)
+        if (this.recentWindow.length > 3) {
+          this.recentWindow.shift()
+        }
+        const med = computeMedian(this.recentWindow) ?? reading.hz
+        const alpha = semitoneDistance(med, this.smoothedHz) > 2 ? 0.65 : 0.45
+        this.smoothedHz = this.smoothedHz + alpha * (med - this.smoothedHz)
+        this.lastVoicedAtMs = nowMs
+      }
+    }
+
+    const finalHz = this.smoothedHz
+    const isVocalFry = this.classifyVocalFry(finalHz, targetMinHz)
+    if (isVocalFry) {
+      this.fryCount++
+    } else {
+      this.speakingSamples.push(finalHz)
+      if (this.speakingSamples.length > 600) {
+        this.speakingSamples.shift()
+      }
+    }
+
+    return {
+      hz: Math.round(finalHz),
+      isVocalFry,
+    }
+  }
+
+  private classifyVocalFry(hz: number, targetMinHz: number): boolean {
+    if (hz < 105 && targetMinHz >= 125) return true
+    if (this.speakingSamples.length >= 8) {
+      const modalMed = computeMedian(this.speakingSamples)
+      if (modalMed !== null) {
+        if (modalMed >= 140 && hz < 108 && semitoneDistance(hz, modalMed) >= 5.5) {
+          return true
+        }
+        if (modalMed >= 100 && hz < 75 && semitoneDistance(hz, modalMed) >= 4.5) {
+          return true
+        }
+      }
+    }
+    return false
   }
 }
