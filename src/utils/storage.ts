@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   journalingCheckIns: 'hibi_journaling_v1',
   dailyGoals: 'hibi_daily_goals_v1',
   voicePitchPrefs: 'hibi_voice_pitch_v1',
+  timerAlerts: 'hibi_timer_alerts_v1',
   timerPrefix: 'hibi_timer_v1_',
 } as const
 

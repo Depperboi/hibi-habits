@@ -2,7 +2,17 @@ import { memo, useState } from 'react'
 import { useAccurateTimer, type CapturedTimerSession } from '../hooks/useAccurateTimer'
 import type { TimedHabitId } from '../types/app'
 import { formatClockMs, formatDurationCompact } from '../utils/format'
-import { CheckIcon, PauseIcon, PlayIcon, ResetIcon } from './Icons'
+import {
+  getNotificationPermissionState,
+  isNotificationApiSupported,
+  playTimerChime,
+  primeTimerAudio,
+  requestTimerNotificationPermission,
+  setTimerChimeEnabled,
+  setTimerNotifyEnabled,
+  useTimerAlertPrefs,
+} from '../utils/timerAlerts'
+import { BellIcon, BellOffIcon, CheckIcon, PauseIcon, PlayIcon, ResetIcon } from './Icons'
 
 interface TimerCardProps {
   habitId: TimedHabitId
@@ -46,7 +56,9 @@ export const TimerCard = memo(function TimerCard({
   onSaveSession,
 }: TimerCardProps) {
   const timer = useAccurateTimer(habitId, defaultMinutes)
+  const alertPrefs = useTimerAlertPrefs()
   const [note, setNote] = useState('')
+  const [notifyDeniedNote, setNotifyDeniedNote] = useState(false)
 
   const selectedMinutes = Math.round(timer.durationMs / 60_000)
   const canSave = timer.elapsedMs >= 1000
@@ -54,6 +66,41 @@ export const TimerCard = memo(function TimerCard({
     timer.displayMs,
     timer.mode === 'countdown' ? 'remaining' : 'elapsed',
   )
+
+  const notificationsSupported = isNotificationApiSupported()
+  const notifyActive =
+    alertPrefs.notifyEnabled && getNotificationPermissionState() === 'granted'
+
+  const handleToggleChime = () => {
+    const next = !alertPrefs.chimeEnabled
+    setTimerChimeEnabled(next)
+    if (next) {
+      primeTimerAudio()
+      playTimerChime()
+    }
+  }
+
+  const handleTestChime = () => {
+    primeTimerAudio()
+    playTimerChime()
+  }
+
+  const handleToggleNotify = async () => {
+    setNotifyDeniedNote(false)
+    if (notifyActive) {
+      setTimerNotifyEnabled(false)
+      return
+    }
+    const perm = await requestTimerNotificationPermission()
+    if (perm === 'granted') {
+      setTimerNotifyEnabled(true)
+    } else {
+      setTimerNotifyEnabled(false)
+      if (perm === 'denied') {
+        setNotifyDeniedNote(true)
+      }
+    }
+  }
 
   const handleSave = () => {
     const captured = timer.finishAndCapture()
@@ -324,6 +371,64 @@ export const TimerCard = memo(function TimerCard({
             <ResetIcon size={15} />
             <span>Discard</span>
           </button>
+        </div>
+      )}
+
+      {/* Subtle Countdown Finish Alert Strip (Chime + optional Background Notification) */}
+      {timer.mode === 'countdown' && (
+        <div className="mt-3.5 border-t border-outline-variant/35 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                id={`timer-${habitId}-chime-toggle`}
+                type="button"
+                aria-pressed={alertPrefs.chimeEnabled}
+                onClick={handleToggleChime}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold active:opacity-85 ${
+                  alertPrefs.chimeEnabled
+                    ? 'bg-primary-container text-on-primary-container'
+                    : 'border border-outline-variant/75 bg-surface-lowest/70 text-on-surface-variant'
+                }`}
+              >
+                {alertPrefs.chimeEnabled ? <BellIcon size={13} /> : <BellOffIcon size={13} />}
+                <span>{alertPrefs.chimeEnabled ? 'Chime on' : 'Chime off'}</span>
+              </button>
+
+              {alertPrefs.chimeEnabled && (
+                <button
+                  id={`timer-${habitId}-chime-test`}
+                  type="button"
+                  onClick={handleTestChime}
+                  className="inline-flex h-7 items-center rounded-full border border-outline-variant/75 bg-surface-lowest/70 px-2.5 text-[11px] font-semibold text-on-surface-variant active:bg-surface-high"
+                >
+                  Test
+                </button>
+              )}
+            </div>
+
+            {notificationsSupported && (
+              <button
+                id={`timer-${habitId}-notify-toggle`}
+                type="button"
+                aria-pressed={notifyActive}
+                onClick={() => void handleToggleNotify()}
+                className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold active:opacity-85 ${
+                  notifyActive
+                    ? 'bg-secondary-container text-on-secondary-container'
+                    : 'border border-outline-variant/75 bg-surface-lowest/70 text-on-surface-variant'
+                }`}
+              >
+                <span>{notifyActive ? 'Notify on' : 'Notify'}</span>
+              </button>
+            )}
+          </div>
+
+          {notifyDeniedNote && (
+            <p className="mt-2 text-[11px] text-on-surface-variant">
+              Browser notifications are blocked in site settings — the gentle in-app chime still
+              works while Hibi is open.
+            </p>
+          )}
         </div>
       )}
     </section>

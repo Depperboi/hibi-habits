@@ -812,3 +812,54 @@ export function BackupIcon({ size = 19, className, ...props }: IconProps) {
   )
 }
 
+export function BellIcon({ size = 16, className, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+      {...props}
+    >
+      <path
+        d="M6.25 10.25a5.75 5.75 0 1 1 11.5 0c0 3.15.9 4.85 1.75 5.75H4.5c.85-.9 1.75-2.6 1.75-5.75Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9.75 18.75a2.4 2.4 0 0 0 4.5 0"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function BellOffIcon({ size = 16, className, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+      {...props}
+    >
+      <path
+        d="M17.75 11.6v-1.35a5.75 5.75 0 0 0-9.12-4.66M6.25 10.25c0 3.15-.9 4.85-1.75 5.75h11.6M9.75 18.75a2.4 2.4 0 0 0 4.5 0M4 4l16 16"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+

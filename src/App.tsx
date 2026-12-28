@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { BackupRestoreModal } from './components/BackupRestoreModal'
 import { BottomNav } from './components/BottomNav'
 import { ThemePickerModal } from './components/ThemePickerModal'
+import { TimerCompleteToast } from './components/TimerCompleteToast'
 import { TodaySummaryModal } from './components/TodaySummaryModal'
 import { TopAppBar } from './components/TopAppBar'
 import { UpdateBanner } from './components/UpdateBanner'
@@ -14,6 +15,7 @@ import {
   refreshAllTimerStatusesFromClock,
   useTimerStatuses,
 } from './hooks/timerStatusStore'
+import { useGlobalTimerWatcher } from './hooks/useGlobalTimerWatcher'
 import { useTheme } from './hooks/useTheme'
 import { useTodayKey } from './hooks/useTodayKey'
 import type { ColorPalette, TabId, ThemeMode } from './types/app'
@@ -42,6 +44,7 @@ export function App() {
   const todayKey = useTodayKey()
   const { theme, setTheme, toggleTheme, palette, setPalette, applyThemeSettings } = useTheme()
   const timerStatuses = useTimerStatuses()
+  useGlobalTimerWatcher(timerStatuses)
 
   const handleSelectTab = useCallback((tab: TabId) => {
     setActiveTab(tab)
@@ -96,6 +99,8 @@ export function App() {
         onOpenTodaySummary={handleOpenTodaySummary}
         onSelectTab={handleSelectTab}
       />
+
+      <TimerCompleteToast activeTab={activeTab} onSelectTab={handleSelectTab} />
 
       <main key={dataRevision} className="mx-auto w-full max-w-lg px-4 pb-28 pt-4">
         {activeTab === 'japanese' && <JapaneseView todayKey={todayKey} />}

@@ -9,6 +9,7 @@ import {
   writeStorageJson,
 } from '../utils/storage'
 import { computeTimerSnapshot, reconcileTimerState } from '../utils/timerMath'
+import { notifyTimerCompleted, primeTimerAudio } from '../utils/timerAlerts'
 import { publishTimerStatus } from './timerStatusStore'
 
 export interface CapturedTimerSession {
@@ -74,23 +75,18 @@ export function useAccurateTimer(habitId: TimedHabitId, defaultMinutes: number =
       const snap = computeTimerSnapshot(state, now)
 
       if (snap.isExpired) {
+        const targetEndAt = state.targetEndAt ?? now
         const completed: PersistedTimerState = {
           ...state,
           status: 'completed',
           accumulatedMs: state.durationMs,
           startedAt: null,
-          targetEndAt: state.targetEndAt ?? now,
+          targetEndAt,
         }
         persistState(completed)
         setState(completed)
         setNowMs(now)
-        if (document.visibilityState === 'visible' && typeof navigator.vibrate === 'function') {
-          try {
-            navigator.vibrate([120, 60, 120])
-          } catch {
-            // Ignore vibration permission restrictions.
-          }
-        }
+        notifyTimerCompleted(habitId, state.durationMs, targetEndAt)
         return
       }
 
@@ -142,6 +138,7 @@ export function useAccurateTimer(habitId: TimedHabitId, defaultMinutes: number =
   }, [defaultDurationMs, habitId, persistState, state, storageKey])
 
   const start = useCallback(() => {
+    primeTimerAudio()
     const now = Date.now()
     setState((prev) => {
       const next: PersistedTimerState = {
@@ -188,6 +185,7 @@ export function useAccurateTimer(habitId: TimedHabitId, defaultMinutes: number =
   }, [persistState])
 
   const resume = useCallback(() => {
+    primeTimerAudio()
     const now = Date.now()
     setState((prev) => {
       if (prev.status !== 'paused') return prev
