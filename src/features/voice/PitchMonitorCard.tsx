@@ -1,5 +1,12 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronDownIcon, ResetIcon, VoiceIcon, VolumeIcon } from '../../components/Icons'
+import {
+  ChevronDownIcon,
+  PauseIcon,
+  PlayIcon,
+  ResetIcon,
+  VoiceIcon,
+  VolumeIcon,
+} from '../../components/Icons'
 import { STORAGE_KEYS, readStorageJson, writeStorageJson } from '../../utils/storage'
 import {
   PITCH_PRESETS,
@@ -7,11 +14,19 @@ import {
   detectPitchYin,
   hzToNoteInfo,
 } from './pitchDetector'
+import {
+  ROLLING_CAPTURE_WORKLET_NAME,
+  ROLLING_CAPTURE_WORKLET_SOURCE,
+  RollingAudioBuffer,
+} from './rollingAudioBuffer'
+
+type ReplayWindowSec = 10 | 15
 
 interface PitchPrefs {
   minHz: number
   maxHz: number
   toneHz: number
+  replaySec: ReplayWindowSec
 }
 
 interface TracePoint {
@@ -23,12 +38,15 @@ const DEFAULT_PITCH_PREFS: PitchPrefs = {
   minHz: 165,
   maxHz: 255,
   toneHz: 200,
+  replaySec: 15,
 }
 
 const TRACE_MIN_HZ = 60
 const TRACE_MAX_HZ = 340
 const MAX_TRACE_POINTS = 100
 const ANALYSIS_INTERVAL_MS = 32
+const WAVEFORM_BARS = 28
+const EMPTY_WAVEFORM: readonly number[] = Array.from({ length: WAVEFORM_BARS }, () => 0)
 
 function loadPitchPrefs(): PitchPrefs {
   const raw = readStorageJson<unknown>(STORAGE_KEYS.voicePitchPrefs, null)
@@ -46,7 +64,8 @@ function loadPitchPrefs(): PitchPrefs {
     typeof obj.toneHz === 'number' && Number.isFinite(obj.toneHz)
       ? Math.max(80, Math.min(360, Math.round(obj.toneHz)))
       : Math.round((minHz + maxHz) / 2)
-  return { minHz, maxHz, toneHz }
+  const replaySec: ReplayWindowSec = obj.replaySec === 10 ? 10 : 15
+  return { minHz, maxHz, toneHz, replaySec }
 }
 
 function getCssRgb(varName: string, fallback: string): string {
@@ -57,6 +76,10 @@ function getCssRgb(varName: string, fallback: string): string {
 function getCssRgba(varName: string, alpha: number, fallback: string): string {
   const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim()
   return val ? `rgb(${val} / ${alpha})` : fallback
+}
+
+function formatReplaySec(sec: number): string {
+  return sec >= 10 ? `${Math.round(sec)}s` : `${sec.toFixed(1)}s`
 }
 
 type MicPermissionState = 'unknown' | 'prompt' | 'granted' | 'denied'
@@ -79,11 +102,21 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
   const [inTargetPct, setInTargetPct] = useState<number | null>(null)
   const [sampleCount, setSampleCount] = useState(0)
 
+  // Rolling 15-second in-memory speech replay state
+  const [bufferedSec, setBufferedSec] = useState(0)
+  const [playingReplay, setPlayingReplay] = useState(false)
+  const [replayProgress, setReplayProgress] = useState(0)
+  const [replayDurationSec, setReplayDurationSec] = useState(0)
+  const [replayWaveform, setReplayWaveform] = useState<readonly number[]>(EMPTY_WAVEFORM)
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const captureNodeRef = useRef<AudioNode | null>(null)
+  const silentGainRef = useRef<GainNode | null>(null)
   const rafRef = useRef<number | null>(null)
   const trackerRef = useRef<SpeechPitchTracker>(new SpeechPitchTracker())
+  const rollingBufferRef = useRef<RollingAudioBuffer>(new RollingAudioBuffer(15))
   const tracePointsRef = useRef<(TracePoint | null)[]>([])
   const prefsRef = useRef(prefs)
   const toneNodesRef = useRef<{
@@ -91,6 +124,11 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     osc: OscillatorNode
     gain: GainNode
     stopTimer: number
+  } | null>(null)
+  const replayNodesRef = useRef<{
+    ctx: AudioContext
+    source: AudioBufferSourceNode
+    rafId: number | null
   } | null>(null)
 
   useEffect(() => {
@@ -259,10 +297,60 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     }
   }, [expanded, prefs.minHz, prefs.maxHz, drawTrace])
 
+  const syncReplayPreview = useCallback((windowSec?: ReplayWindowSec) => {
+    const win = windowSec ?? prefsRef.current.replaySec
+    const buf = rollingBufferRef.current
+    const dur = Math.min(win, buf.getDurationSeconds())
+    setBufferedSec(dur)
+    setReplayWaveform(dur > 0.1 ? buf.getWaveformPreview(win, WAVEFORM_BARS) : EMPTY_WAVEFORM)
+  }, [])
+
+  const stopReplay = useCallback(() => {
+    const active = replayNodesRef.current
+    if (!active) return
+    replayNodesRef.current = null
+    if (active.rafId !== null) {
+      window.cancelAnimationFrame(active.rafId)
+    }
+    try {
+      active.source.onended = null
+      active.source.stop()
+      active.source.disconnect()
+    } catch {
+      // Ignore already-ended playback teardown.
+    }
+    active.ctx.close().catch(() => {})
+    setPlayingReplay(false)
+    setReplayProgress(0)
+  }, [])
+
   const stopListening = useCallback(() => {
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current)
       rafRef.current = null
+    }
+    if (captureNodeRef.current) {
+      const node = captureNodeRef.current
+      captureNodeRef.current = null
+      if ('port' in node && node.port && typeof (node.port as MessagePort).onmessage !== 'undefined') {
+        ;(node.port as MessagePort).onmessage = null
+      }
+      if ('onaudioprocess' in node) {
+        ;(node as ScriptProcessorNode).onaudioprocess = null
+      }
+      try {
+        node.disconnect()
+      } catch {
+        // Ignore disconnect race.
+      }
+    }
+    if (silentGainRef.current) {
+      try {
+        silentGainRef.current.disconnect()
+      } catch {
+        // Ignore disconnect race.
+      }
+      silentGainRef.current = null
     }
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
@@ -278,7 +366,8 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     setListening(false)
     setLiveHz(null)
     setLiveFry(false)
-  }, [])
+    syncReplayPreview()
+  }, [syncReplayPreview])
 
   const stopTone = useCallback(() => {
     const active = toneNodesRef.current
@@ -304,16 +393,80 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     setPlayingTone(false)
   }, [])
 
-  // Always clean up mic & audio oscillator when leaving the Voice tab.
+  // Always clean up mic, tone, replay, and RAM audio buffer when leaving the Voice tab.
   useEffect(() => {
+    const buffer = rollingBufferRef.current
     return () => {
       stopListening()
       stopTone()
+      stopReplay()
+      buffer.clear()
     }
-  }, [stopListening, stopTone])
+  }, [stopListening, stopTone, stopReplay])
+
+  const attachRollingCapture = useCallback(
+    async (ctx: AudioContext, source: MediaStreamAudioSourceNode) => {
+      rollingBufferRef.current.configure(ctx.sampleRate)
+      const silentGain = ctx.createGain()
+      silentGain.gain.value = 0
+      silentGain.connect(ctx.destination)
+      silentGainRef.current = silentGain
+
+      let attachedWorklet = false
+      if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+        try {
+          const blob = new Blob([ROLLING_CAPTURE_WORKLET_SOURCE], {
+            type: 'application/javascript',
+          })
+          const blobUrl = URL.createObjectURL(blob)
+          try {
+            await ctx.audioWorklet.addModule(blobUrl)
+          } finally {
+            URL.revokeObjectURL(blobUrl)
+          }
+          if (audioCtxRef.current !== ctx) return
+          const workletNode = new AudioWorkletNode(ctx, ROLLING_CAPTURE_WORKLET_NAME, {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 1,
+          })
+          workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+            if (event.data instanceof Float32Array) {
+              rollingBufferRef.current.write(event.data)
+            }
+          }
+          source.connect(workletNode)
+          workletNode.connect(silentGain)
+          captureNodeRef.current = workletNode
+          attachedWorklet = true
+        } catch {
+          attachedWorklet = false
+        }
+      }
+
+      if (!attachedWorklet && audioCtxRef.current === ctx && typeof ctx.createScriptProcessor === 'function') {
+        try {
+          const legacyProc = ctx.createScriptProcessor(2048, 1, 1)
+          legacyProc.onaudioprocess = (event) => {
+            const input = event.inputBuffer.getChannelData(0)
+            if (input && input.length > 0) {
+              rollingBufferRef.current.write(input)
+            }
+          }
+          source.connect(legacyProc)
+          legacyProc.connect(silentGain)
+          captureNodeRef.current = legacyProc
+        } catch {
+          // Capture unavailable in this browser; live pitch monitor still works normally.
+        }
+      }
+    },
+    [],
+  )
 
   const startListening = useCallback(async () => {
     setMicError(null)
+    stopReplay()
     if (!window.isSecureContext) {
       setMicError({
         title: 'Microphone requires a secure HTTPS page.',
@@ -395,10 +548,14 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
       setListening(true)
       setRequestingMic(false)
 
+      // Capture full-bandwidth raw voice (pre-bandpass) into the rolling 15s RAM buffer for instant replay.
+      void attachRollingCapture(ctx, source)
+
       const buffer = new Float32Array(analyser.fftSize)
       let lastAnalysisAt = 0
       let lastUiUpdate = 0
       let lastTracePush = 0
+      let lastReplayUiUpdate = 0
 
       const tick = (timestamp: number) => {
         if (!audioCtxRef.current) return
@@ -450,6 +607,11 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
             setLiveHz(null)
             setLiveFry(false)
           }
+        }
+
+        if (timestamp - lastReplayUiUpdate >= 260) {
+          lastReplayUiUpdate = timestamp
+          syncReplayPreview()
         }
 
         rafRef.current = window.requestAnimationFrame(tick)
@@ -509,13 +671,110 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         })
       }
     }
-  }, [drawTrace, stopListening])
+  }, [attachRollingCapture, drawTrace, stopListening, stopReplay, syncReplayPreview])
+
+  const startReplay = useCallback(
+    (startRatio = 0) => {
+      stopTone()
+      stopReplay()
+      // Release live mic stream synchronously before playback so Android routes audio cleanly to the main speaker with zero feedback.
+      if (streamRef.current || audioCtxRef.current) {
+        stopListening()
+      }
+
+      const clip = rollingBufferRef.current.extractRecent(prefsRef.current.replaySec, WAVEFORM_BARS)
+      if (!clip) return
+
+      setReplayWaveform(clip.waveform)
+      setBufferedSec(clip.durationSec)
+      setReplayDurationSec(clip.durationSec)
+
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+        const ctx = new AudioCtx()
+        const audioBuffer = ctx.createBuffer(1, clip.samples.length, clip.sampleRate)
+        audioBuffer.getChannelData(0).set(clip.samples)
+
+        const source = ctx.createBufferSource()
+        source.buffer = audioBuffer
+        source.connect(ctx.destination)
+
+        const clampedRatio = Math.max(0, Math.min(0.98, startRatio))
+        const offsetSec = clampedRatio * clip.durationSec
+        const startedAtCtx = ctx.currentTime - offsetSec
+
+        const nodeEntry: {
+          ctx: AudioContext
+          source: AudioBufferSourceNode
+          rafId: number | null
+        } = { ctx, source, rafId: null }
+        replayNodesRef.current = nodeEntry
+
+        source.onended = () => {
+          if (replayNodesRef.current !== nodeEntry) return
+          if (nodeEntry.rafId !== null) {
+            window.cancelAnimationFrame(nodeEntry.rafId)
+          }
+          replayNodesRef.current = null
+          ctx.close().catch(() => {})
+          setPlayingReplay(false)
+          setReplayProgress(0)
+        }
+
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {})
+        }
+        source.start(0, offsetSec)
+        setPlayingReplay(true)
+        setReplayProgress(clampedRatio)
+
+        const animateProgress = () => {
+          if (replayNodesRef.current !== nodeEntry) return
+          const elapsed = Math.max(0, Math.min(clip.durationSec, ctx.currentTime - startedAtCtx))
+          const ratio = clip.durationSec > 0 ? elapsed / clip.durationSec : 0
+          setReplayProgress(ratio)
+          if (ratio < 1) {
+            nodeEntry.rafId = window.requestAnimationFrame(animateProgress)
+          }
+        }
+        nodeEntry.rafId = window.requestAnimationFrame(animateProgress)
+      } catch {
+        stopReplay()
+        setMicError({
+          title: 'Could not play back buffered speech in this browser.',
+          needsSettings: false,
+        })
+      }
+    },
+    [stopListening, stopReplay, stopTone],
+  )
+
+  const handleToggleReplay = useCallback(() => {
+    if (playingReplay) {
+      stopReplay()
+      return
+    }
+    startReplay(0)
+  }, [playingReplay, startReplay, stopReplay])
+
+  const handleSelectReplayWindow = useCallback(
+    (sec: ReplayWindowSec) => {
+      if (prefsRef.current.replaySec === sec) return
+      stopReplay()
+      setPrefs((prev) => ({ ...prev, replaySec: sec }))
+      syncReplayPreview(sec)
+    },
+    [stopReplay, syncReplayPreview],
+  )
 
   const handleToggleTone = useCallback(() => {
     if (playingTone) {
       stopTone()
       return
     }
+    stopReplay()
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
       const ctx = new AudioCtx()
@@ -541,15 +800,20 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         needsSettings: false,
       })
     }
-  }, [playingTone, stopTone])
+  }, [playingTone, stopReplay, stopTone])
 
   const handleResetSessionStats = () => {
+    stopReplay()
+    rollingBufferRef.current.clear()
     trackerRef.current.reset()
     tracePointsRef.current = []
     setMedianHz(null)
     setInTargetPct(null)
     setSampleCount(0)
     setLiveFry(false)
+    setBufferedSec(0)
+    setReplayDurationSec(0)
+    setReplayWaveform(EMPTY_WAVEFORM)
     drawTrace()
   }
 
@@ -560,7 +824,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
       toneHz !== undefined
         ? Math.max(80, Math.min(340, Math.round(toneHz)))
         : Math.round((safeMin + safeMax) / 2)
-    setPrefs({ minHz: safeMin, maxHz: safeMax, toneHz: safeTone })
+    setPrefs((prev) => ({ ...prev, minHz: safeMin, maxHz: safeMax, toneHz: safeTone }))
     const stats = trackerRef.current.getStats(safeMin, safeMax)
     setMedianHz(stats.medianHz)
     setInTargetPct(stats.inTargetPct)
@@ -626,7 +890,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
             <p className="truncate text-xs text-on-surface-variant tabular-nums">
               {listening && liveHz !== null
                 ? `${liveHz} Hz (${noteInfo?.note ?? ''}) · Target ${prefs.minHz}–${prefs.maxHz} Hz`
-                : `Target ${prefs.minHz}–${prefs.maxHz} Hz · 100% local, never recorded`}
+                : `Target ${prefs.minHz}–${prefs.maxHz} Hz · 100% local, never saved`}
             </p>
           </div>
         </div>
@@ -798,7 +1062,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
                   </strong>
                 </span>
               </div>
-              {sampleCount > 0 && (
+              {(sampleCount > 0 || bufferedSec >= 0.4) && (
                 <button
                   type="button"
                   onClick={handleResetSessionStats}
@@ -852,6 +1116,113 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
               </span>
             </button>
           </div>
+
+          {/* Instant Rolling Speech Replay (10s / 15s, RAM-only) */}
+          {(() => {
+            const canReplay = bufferedSec >= 0.4
+            const activeDur = playingReplay && replayDurationSec > 0 ? replayDurationSec : bufferedSec
+            return (
+              <div className="space-y-2 rounded-m3-md border border-outline-variant/40 bg-surface-lowest p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-on-surface">Instant Speech Replay</p>
+                    <p className="truncate text-[11px] text-on-surface-variant tabular-nums">
+                      {playingReplay
+                        ? `Playing ${formatReplaySec(replayProgress * activeDur)} / ${formatReplaySec(activeDur)}`
+                        : canReplay
+                          ? `Last ${formatReplaySec(bufferedSec)} ready · tap waveform to seek`
+                          : listening
+                            ? `Buffering last ${prefs.replaySec}s in memory...`
+                            : `Start mic to buffer last ${prefs.replaySec}s · never saved`}
+                    </p>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Replay duration window"
+                    className="inline-flex shrink-0 rounded-full bg-surface-container p-0.5"
+                  >
+                    {([10, 15] as const).map((sec) => {
+                      const selected = prefs.replaySec === sec
+                      return (
+                        <button
+                          key={sec}
+                          id={`voice-replay-window-${sec}s`}
+                          type="button"
+                          onClick={() => handleSelectReplayWindow(sec)}
+                          aria-pressed={selected}
+                          className={`h-6 rounded-full px-2.5 text-[11px] font-semibold tabular-nums ${
+                            selected
+                              ? 'bg-primary text-on-primary'
+                              : 'text-on-surface-variant active:text-on-surface'
+                          }`}
+                        >
+                          {sec}s
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    id="voice-pitch-replay-btn"
+                    type="button"
+                    disabled={!canReplay}
+                    onClick={handleToggleReplay}
+                    className={`inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold active:opacity-90 disabled:opacity-45 ${
+                      playingReplay
+                        ? 'bg-tertiary-container text-on-tertiary-container'
+                        : 'bg-primary-container text-on-primary-container'
+                    }`}
+                  >
+                    {playingReplay ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
+                    <span>{playingReplay ? 'Stop' : 'Replay'}</span>
+                  </button>
+
+                  <button
+                    id="voice-pitch-replay-scrubber"
+                    type="button"
+                    disabled={!canReplay}
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      if (rect.width <= 0) return
+                      const ratio = Math.max(
+                        0,
+                        Math.min(0.95, (event.clientX - rect.left) / rect.width),
+                      )
+                      startReplay(ratio)
+                    }}
+                    aria-label={
+                      canReplay
+                        ? `Tap waveform to replay last ${formatReplaySec(bufferedSec)} from any point`
+                        : 'Speech waveform preview'
+                    }
+                    className="flex h-10 flex-1 items-center gap-[2px] rounded-m3-sm border border-outline-variant/30 bg-surface-low px-2 py-1.5 active:opacity-90 disabled:opacity-55"
+                  >
+                    {replayWaveform.map((amp, idx) => {
+                      const barPos = (idx + 0.5) / WAVEFORM_BARS
+                      const played = playingReplay && barPos <= replayProgress
+                      const barHeight = Math.max(14, Math.round(amp * 100))
+                      return (
+                        <span
+                          key={idx}
+                          className={`flex-1 rounded-full ${
+                            !canReplay
+                              ? 'bg-outline-variant/45'
+                              : played
+                                ? 'bg-primary'
+                                : 'bg-primary/35'
+                          }`}
+                          style={{ height: `${barHeight}%` }}
+                        />
+                      )
+                    })}
+                  </button>
+                </div>
+              </div>
+            )
+          })()}
 
           {/* Target Range Presets & Fine-Tuning */}
           <div className="space-y-2.5 rounded-m3-md border border-outline-variant/40 bg-surface-lowest p-3">
