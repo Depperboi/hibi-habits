@@ -260,22 +260,29 @@ export function detectPitchYin(
   }
 }
 
+const HIST_MIN_HZ = 60
+const HIST_MAX_HZ = 420
+const HIST_SIZE = HIST_MAX_HZ - HIST_MIN_HZ + 1
+
 /**
  * Stateful speech pitch smoother that filters out single-frame consonant clicks,
  * suppresses transient octave spikes, gently smooths intonation contours,
- * and flags low vocal fry separately from modal speaking pitch.
+ * flags low vocal fry separately from modal speaking pitch, and accumulates
+ * exact full-session Median Hz and In-target % in constant memory until reset().
  */
 export class SpeechPitchTracker {
   private lastVoicedAtMs = 0
   private recentWindow: number[] = []
   private smoothedHz: number | null = null
   private pending: { hz: number; count: number; lastMs: number } | null = null
-  private speakingSamples: number[] = []
+  private hzHistogram = new Uint32Array(HIST_SIZE)
+  private modalSampleCount = 0
   private fryCount = 0
 
   reset(): void {
     this.resetPhrase()
-    this.speakingSamples = []
+    this.hzHistogram.fill(0)
+    this.modalSampleCount = 0
     this.fryCount = 0
   }
 
@@ -290,22 +297,52 @@ export class SpeechPitchTracker {
     return this.smoothedHz
   }
 
+  private getSessionMedianHz(): number | null {
+    const n = this.modalSampleCount
+    if (n === 0) return null
+    const lowRank = Math.floor((n - 1) / 2)
+    const highRank = Math.floor(n / 2)
+    let cumulative = 0
+    let lowHz = -1
+    let highHz = -1
+    for (let bin = 0; bin < HIST_SIZE; bin++) {
+      const count = this.hzHistogram[bin]
+      if (count === 0) continue
+      cumulative += count
+      if (lowHz === -1 && cumulative > lowRank) {
+        lowHz = HIST_MIN_HZ + bin
+      }
+      if (cumulative > highRank) {
+        highHz = HIST_MIN_HZ + bin
+        break
+      }
+    }
+    if (lowHz === -1 || highHz === -1) return null
+    return (lowHz + highHz) / 2
+  }
+
   getStats(minHz: number, maxHz: number): {
     medianHz: number | null
     inTargetPct: number | null
     sampleCount: number
     fryCount: number
   } {
-    const samples = this.speakingSamples
-    const med = computeMedian(samples)
+    const n = this.modalSampleCount
+    const med = this.getSessionMedianHz()
     let inside = 0
-    for (const s of samples) {
-      if (s >= minHz && s <= maxHz) inside++
+    if (n > 0) {
+      const loBin = Math.max(0, Math.min(HIST_SIZE - 1, Math.ceil(minHz) - HIST_MIN_HZ))
+      const hiBin = Math.max(0, Math.min(HIST_SIZE - 1, Math.floor(maxHz) - HIST_MIN_HZ))
+      if (loBin <= hiBin) {
+        for (let bin = loBin; bin <= hiBin; bin++) {
+          inside += this.hzHistogram[bin]
+        }
+      }
     }
     return {
       medianHz: med !== null ? Math.round(med) : null,
-      inTargetPct: samples.length > 0 ? Math.round((inside / samples.length) * 100) : null,
-      sampleCount: samples.length,
+      inTargetPct: n > 0 ? Math.round((inside / n) * 100) : null,
+      sampleCount: n,
       fryCount: this.fryCount,
     }
   }
@@ -376,10 +413,9 @@ export class SpeechPitchTracker {
     if (isVocalFry) {
       this.fryCount++
     } else {
-      this.speakingSamples.push(finalHz)
-      if (this.speakingSamples.length > 600) {
-        this.speakingSamples.shift()
-      }
+      const bin = Math.max(0, Math.min(HIST_SIZE - 1, Math.round(finalHz) - HIST_MIN_HZ))
+      this.hzHistogram[bin]++
+      this.modalSampleCount++
     }
 
     return {
@@ -390,8 +426,8 @@ export class SpeechPitchTracker {
 
   private classifyVocalFry(hz: number, targetMinHz: number): boolean {
     if (hz < 105 && targetMinHz >= 125) return true
-    if (this.speakingSamples.length >= 8) {
-      const modalMed = computeMedian(this.speakingSamples)
+    if (this.modalSampleCount >= 8) {
+      const modalMed = this.getSessionMedianHz()
       if (modalMed !== null) {
         if (modalMed >= 140 && hz < 108 && semitoneDistance(hz, modalMed) >= 5.5) {
           return true
