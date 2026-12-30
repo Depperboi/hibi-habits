@@ -1,89 +1,19 @@
-import { memo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ReadingIcon,
+  ShuffleIcon,
 } from '../../components/Icons'
-
-type PassageLang = 'en' | 'tr' | 'jp'
-
-interface PracticePassage {
-  title: string
-  focus: string
-  body: string
-  reading?: string
-}
-
-const PASSAGES: Record<PassageLang, readonly PracticePassage[]> = {
-  en: [
-    {
-      title: 'The Rainbow Passage (Opening)',
-      focus: 'Keep vocal weight light and glide smoothly across vowel transitions.',
-      body: 'When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. The rainbow is a division of white light into many beautiful colors. These take the shape of a long round arch, with its path high above, and its two ends apparently beyond the horizon.',
-    },
-    {
-      title: 'Everyday Café Order',
-      focus: 'Practice natural pitch melody and gentle upward inflection on greetings.',
-      body: 'Hi there! Could I please get a medium iced oat latte with a little vanilla? Oh, and if you still have those warm almond croissants, I would love one of those too. Thank you so much, have a lovely afternoon!',
-    },
-    {
-      title: 'Soft Resonance Flow',
-      focus: 'Feel a bright buzz near the front of your mouth and lips on M, N, and Z sounds.',
-      body: 'Many moons ago, mellow winds moved smoothly over misty meadows. Lazy bees buzzed softly near sunny zinnias while silver streams shimmered beneath breezy skies.',
-    },
-    {
-      title: 'Short Storytelling',
-      focus: 'Maintain steady breath support without dropping pitch at the end of sentences.',
-      body: 'By the time the evening train arrived, the sky had shifted from pale blue to a soft rose gold. She stepped onto the quiet platform, took an unhurried breath, and smiled as the streetlights flickered awake one by one.',
-    },
-  ],
-  tr: [
-    {
-      title: 'Gökkuşağı Pasajı',
-      focus: 'Ünlü geçişlerinde yumuşak tonlama ve ön rezonans koru.',
-      body: 'Güneş ışığı havadaki yağmur damlalarına vurduğunda, damlalar bir prizma gibi davranarak gökkuşağını oluşturur. Gökkuşağı, beyaz ışığın pek çok güzel renge ayrılmasıdır. Gökyüzünde yüksek bir kemer çizer ve iki ucu ufkun ötesinde kaybolur.',
-    },
-    {
-      title: 'Günlük Kafe Sohbeti',
-      focus: 'Doğal vurgu ve rahat konuşma temposuyla oku.',
-      body: 'Merhaba, kolay gelsin! Orta boy buzlu bir filtre kahve alabilir miyim, biraz da süt ekleyebilirseniz harika olur. Yanına taze poğaça kaldıysa bir tane de ondan rica edeyim. Çok teşekkür ederim, iyi çalışmalar!',
-    },
-    {
-      title: 'Yumuşak Ses Isınması',
-      focus: 'M, N, L ve Y seslerinde boğazı kasmadan öne odaklan.',
-      body: 'Mavi martılar limanın üzerinde süzülürken ılık meltem yaprakları hafifçe sallıyordu. Minik yağmur damlaları pencere camında ince çizgiler bırakarak yavaşça aşağı kaydı.',
-    },
-    {
-      title: 'Akıcı Anlatım',
-      focus: 'Cümle sonlarında ses ağırlığını artırmadan nefesini dengeli kullan.',
-      body: 'Akşamüstü yürüyüşe çıktığında sokaklar yeni yeni sakinleşiyordu. Fırından gelen sıcak ekmek kokusu rüzgârla karışıyor, günün tüm yorgunluğu birkaç derin nefesle geride kalıyordu.',
-    },
-  ],
-  jp: [
-    {
-      title: '自己紹介 (Self-Introduction)',
-      focus: 'Keep pitch transitions crisp and airy across polite endings (です・ます).',
-      body: 'こんにちは。毎日少しずつ日本語と声の練習をしています。本を読んだり、絵を描いたりするのが好きです。これからも楽しく続けていきたいです。よろしくお願いします。',
-      reading:
-        'こんにちは。まいにち すこしずつ にほんごと こえの れんしゅうを しています。ほんを よんだり、えを かいたり するのが すきです。これからも たのしく つづけて いきたいです。よろしく おねがいします。',
-    },
-    {
-      title: 'カフェでの会話 (Café)',
-      focus: 'Practice warm, bright vowel placement on い (i) and え (e) sounds.',
-      body: 'すみません、温かい抹茶ラテを一つお願いします。あ、甘さは控えめで大丈夫です。店内でゆっくり飲んでいきますね。ありがとうございます！',
-      reading:
-        'すみません、あたたかい まっちゃラテを ひとつ おねがいします。あ、あまさは ひかえめで だいじょうぶです。てんないで ゆっくり のんでいきますね。ありがとうございます！',
-    },
-    {
-      title: '北風と太陽 (North Wind & Sun)',
-      focus: 'Steady phrasing and gentle consonant articulation.',
-      body: 'ある日、北風と太陽が、どちらが強いか比べ合うことになりました。そこへ暖かいコートを着た旅人が歩いてきました。二人は、旅人のコートを脱がせた方を勝ちにしようと決めました。',
-      reading:
-        'あるひ、きたかぜと たいようが、どちらが つよいか くらべあうことに なりました。そこへ あたたかい コートを きた たびびとが あるいてきました。ふたりは、たびびとの コートを ぬがせた ほうを かちにしようと きめました。',
-    },
-  ],
-}
+import {
+  PASSAGES,
+  PASSAGE_PACKS,
+  getPassagesFor,
+  type ConcretePassagePack,
+  type PassageLang,
+  type PassagePack,
+} from './practicePassagesData'
 
 const LANG_TABS: readonly { id: PassageLang; label: string }[] = [
   { id: 'en', label: 'English' },
@@ -91,19 +21,41 @@ const LANG_TABS: readonly { id: PassageLang; label: string }[] = [
   { id: 'jp', label: '日本語' },
 ]
 
+const PACK_BADGE_LABEL: Record<ConcretePassagePack, string> = {
+  original: 'Original',
+  conversation: 'Conversation',
+  stories: 'Story',
+  drills: 'Drill',
+}
+
 export const PracticePassagesCard = memo(function PracticePassagesCard() {
   const [expanded, setExpanded] = useState(false)
   const [lang, setLang] = useState<PassageLang>('en')
+  const [pack, setPack] = useState<PassagePack>('original')
   const [index, setIndex] = useState(0)
   const [showJpKana, setShowJpKana] = useState(false)
 
-  const list = PASSAGES[lang]
-  const safeIdx = index % list.length
-  const passage = list[safeIdx]
+  const list = useMemo(() => getPassagesFor(lang, pack), [lang, pack])
+  const safeIdx = list.length > 0 ? index % list.length : 0
+  const passage = list[safeIdx] ?? PASSAGES[lang][0]
 
   const handleSelectLang = (next: PassageLang) => {
     setLang(next)
     setIndex(0)
+  }
+
+  const handleSelectPack = (next: PassagePack) => {
+    setPack(next)
+    setIndex(0)
+  }
+
+  const handleRandomPassage = () => {
+    if (list.length <= 1) return
+    let nextIdx = safeIdx
+    while (nextIdx === safeIdx) {
+      nextIdx = Math.floor(Math.random() * list.length)
+    }
+    setIndex(nextIdx)
   }
 
   return (
@@ -127,7 +79,7 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
               Read-Aloud Passages
             </p>
             <p className="truncate text-xs text-on-surface-variant">
-              English, Türkçe &amp; 日本語 scripts for timed practice
+              Original benchmark + conversation, stories &amp; drills
             </p>
           </div>
         </div>
@@ -139,6 +91,7 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
 
       {expanded && (
         <div className="space-y-3 border-t border-outline-variant/40 p-4">
+          {/* Language Switcher & JP Kana Toggle */}
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex rounded-full border border-outline-variant/60 bg-surface-container p-0.5">
               {LANG_TABS.map((tab) => {
@@ -177,10 +130,47 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
             )}
           </div>
 
+          {/* Pack Selector (Original benchmark preserved intact + varied practice packs) */}
+          <div
+            role="group"
+            aria-label="Passage pack"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {PASSAGE_PACKS.map((p) => {
+              const active = pack === p.id
+              const count = getPassagesFor(lang, p.id).length
+              return (
+                <button
+                  key={p.id}
+                  id={`voice-passage-pack-${p.id}`}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleSelectPack(p.id)}
+                  className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold ${
+                    active
+                      ? 'bg-secondary-container text-on-secondary-container'
+                      : 'border border-outline-variant/65 bg-surface-lowest/70 text-on-surface-variant active:bg-surface-high'
+                  }`}
+                >
+                  <span>{p.label}</span>
+                  <span className="opacity-70 tabular-nums">{count}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Passage Reader Card */}
           <div className="rounded-m3-md border border-outline-variant/40 bg-surface-lowest p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-on-surface">{passage.title}</h3>
-              <span className="shrink-0 text-[11px] font-medium text-on-surface-variant tabular-nums">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <h3 className="text-sm font-semibold text-on-surface">{passage.title}</h3>
+                {pack === 'all' && (
+                  <span className="shrink-0 rounded-full bg-surface-container px-2 py-0.5 text-[10px] font-semibold text-on-surface-variant">
+                    {PACK_BADGE_LABEL[passage.pack]}
+                  </span>
+                )}
+              </div>
+              <span className="shrink-0 pt-0.5 text-[11px] font-medium text-on-surface-variant tabular-nums">
                 {safeIdx + 1} / {list.length}
               </span>
             </div>
@@ -198,6 +188,7 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
             </p>
           </div>
 
+          {/* Navigation: Previous / Shuffle / Next */}
           <div className="flex items-center justify-between gap-2">
             <button
               id="voice-passage-prev"
@@ -208,6 +199,18 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
               <ChevronLeftIcon size={15} />
               <span>Previous</span>
             </button>
+
+            <button
+              id="voice-passage-shuffle"
+              type="button"
+              onClick={handleRandomPassage}
+              aria-label="Random passage in this pack"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-outline-variant/65 bg-surface-lowest/70 px-3 text-xs font-semibold text-on-surface-variant active:bg-surface-high"
+            >
+              <ShuffleIcon size={14} />
+              <span>Random</span>
+            </button>
+
             <button
               id="voice-passage-next"
               type="button"
