@@ -61,14 +61,16 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
   return (
     <section
       aria-label="Read-aloud practice passages"
-      className="rounded-m3-lg border border-outline-variant/45 bg-surface-low overflow-hidden"
+      className="rounded-m3-lg border border-outline-variant/45 bg-surface-low [overflow-anchor:none]"
     >
       <button
         id="voice-passages-expand-toggle"
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-surface-container"
+        className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-surface-container ${
+          expanded ? 'rounded-t-m3-lg' : 'rounded-m3-lg'
+        }`}
       >
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-container text-primary">
@@ -160,7 +162,7 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
           </div>
 
           {/* Passage Reader Card */}
-          <div className="rounded-m3-md border border-outline-variant/40 bg-surface-lowest p-4 space-y-2.5">
+          <div className="min-h-[212px] rounded-m3-md border border-outline-variant/40 bg-surface-lowest p-4 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <h3 className="text-sm font-semibold text-on-surface">{passage.title}</h3>
@@ -194,7 +196,7 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
               id="voice-passage-prev"
               type="button"
               onClick={() => setIndex((prev) => (prev - 1 + list.length) % list.length)}
-              className="inline-flex h-9 items-center gap-1 rounded-full bg-surface-container px-3 text-xs font-semibold text-on-surface active:opacity-85"
+              className="inline-flex h-9 items-center gap-1 rounded-full bg-surface-container px-3 text-xs font-semibold text-on-surface active:bg-surface-high"
             >
               <ChevronLeftIcon size={15} />
               <span>Previous</span>
@@ -215,7 +217,7 @@ export const PracticePassagesCard = memo(function PracticePassagesCard() {
               id="voice-passage-next"
               type="button"
               onClick={() => setIndex((prev) => (prev + 1) % list.length)}
-              className="inline-flex h-9 items-center gap-1 rounded-full bg-surface-container px-3 text-xs font-semibold text-on-surface active:opacity-85"
+              className="inline-flex h-9 items-center gap-1 rounded-full bg-surface-container px-3 text-xs font-semibold text-on-surface active:bg-surface-high"
             >
               <span>Next</span>
               <ChevronRightIcon size={15} />

@@ -109,6 +109,8 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
   const [replayDurationSec, setReplayDurationSec] = useState(0)
   const [replayWaveform, setReplayWaveform] = useState<readonly number[]>(EMPTY_WAVEFORM)
 
+  const cardRef = useRef<HTMLElement | null>(null)
+  const isVisibleRef = useRef(true)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -297,6 +299,13 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     }
   }, [expanded, prefs.minHz, prefs.maxHz, drawTrace])
 
+  const syncTrackerStats = useCallback(() => {
+    const stats = trackerRef.current.getStats(prefsRef.current.minHz, prefsRef.current.maxHz)
+    setMedianHz(stats.medianHz)
+    setInTargetPct(stats.inTargetPct)
+    setSampleCount(stats.sampleCount + stats.fryCount)
+  }, [])
+
   const syncReplayPreview = useCallback((windowSec?: ReplayWindowSec) => {
     const win = windowSec ?? prefsRef.current.replaySec
     const buf = rollingBufferRef.current
@@ -304,6 +313,31 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     setBufferedSec(dur)
     setReplayWaveform(dur > 0.1 ? buf.getWaveformPreview(win, WAVEFORM_BARS) : EMPTY_WAVEFORM)
   }, [])
+
+  // Pause redundant canvas & React repaints while scrolled offscreen (e.g. reading passages below)
+  // so Android Chrome's GPU tile compositor stays smooth while pitch & replay still capture at 100%.
+  useEffect(() => {
+    const el = cardRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      isVisibleRef.current = true
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries[0]?.isIntersecting ?? true
+        const wasHidden = !isVisibleRef.current
+        isVisibleRef.current = visible
+        if (visible && wasHidden) {
+          drawTrace()
+          syncTrackerStats()
+          syncReplayPreview()
+        }
+      },
+      { rootMargin: '80px 0px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [drawTrace, syncReplayPreview, syncTrackerStats])
 
   const stopReplay = useCallback(() => {
     const active = replayNodesRef.current
@@ -366,8 +400,10 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     setListening(false)
     setLiveHz(null)
     setLiveFry(false)
+    syncTrackerStats()
     syncReplayPreview()
-  }, [syncReplayPreview])
+    drawTrace()
+  }, [drawTrace, syncReplayPreview, syncTrackerStats])
 
   const stopTone = useCallback(() => {
     const active = toneNodesRef.current
@@ -574,6 +610,8 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         })
         const frame = tracker.push(reading, timestamp, prefsRef.current.minHz)
 
+        const isVisible = isVisibleRef.current
+
         if (frame.hz !== null) {
           if (timestamp - lastTracePush >= 65) {
             lastTracePush = timestamp
@@ -581,17 +619,14 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
             if (tracePointsRef.current.length > MAX_TRACE_POINTS) {
               tracePointsRef.current.shift()
             }
-            drawTrace()
+            if (isVisible) drawTrace()
           }
 
-          if (timestamp - lastUiUpdate >= 85) {
+          if (isVisible && timestamp - lastUiUpdate >= 85) {
             lastUiUpdate = timestamp
             setLiveHz(frame.hz)
             setLiveFry(frame.isVocalFry)
-            const stats = tracker.getStats(prefsRef.current.minHz, prefsRef.current.maxHz)
-            setMedianHz(stats.medianHz)
-            setInTargetPct(stats.inTargetPct)
-            setSampleCount(stats.sampleCount + stats.fryCount)
+            syncTrackerStats()
           }
         } else {
           if (timestamp - lastTracePush >= 65) {
@@ -600,16 +635,16 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
             if (tracePointsRef.current.length > MAX_TRACE_POINTS) {
               tracePointsRef.current.shift()
             }
-            drawTrace()
+            if (isVisible) drawTrace()
           }
-          if (timestamp - lastUiUpdate >= 220) {
+          if (isVisible && timestamp - lastUiUpdate >= 220) {
             lastUiUpdate = timestamp
             setLiveHz(null)
             setLiveFry(false)
           }
         }
 
-        if (timestamp - lastReplayUiUpdate >= 260) {
+        if (isVisible && timestamp - lastReplayUiUpdate >= 260) {
           lastReplayUiUpdate = timestamp
           syncReplayPreview()
         }
@@ -671,7 +706,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         })
       }
     }
-  }, [attachRollingCapture, drawTrace, stopListening, stopReplay, syncReplayPreview])
+  }, [attachRollingCapture, drawTrace, stopListening, stopReplay, syncReplayPreview, syncTrackerStats])
 
   const startReplay = useCallback(
     (startRatio = 0) => {
@@ -856,15 +891,18 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
 
   return (
     <section
+      ref={cardRef}
       aria-label="Offline live pitch monitor"
-      className="rounded-m3-lg border border-outline-variant/45 bg-surface-low overflow-hidden"
+      className="rounded-m3-lg border border-outline-variant/45 bg-surface-low"
     >
       <button
         id="voice-pitch-expand-toggle"
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-surface-container"
+        className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-surface-container ${
+          expanded ? 'rounded-t-m3-lg' : 'rounded-m3-lg'
+        }`}
       >
         <div className="flex min-w-0 items-center gap-3">
           <span
@@ -954,7 +992,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
                   href={typeof window !== 'undefined' ? window.location.href : './'}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center rounded-full bg-surface-lowest px-3 text-[11px] font-semibold text-on-surface active:opacity-85"
+                  className="inline-flex h-8 items-center rounded-full bg-surface-lowest px-3 text-[11px] font-semibold text-on-surface active:bg-surface-high"
                 >
                   Open in Chrome
                 </a>
@@ -1037,11 +1075,15 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
               </div>
             </div>
 
-            {/* Rolling Pitch Sparkline Canvas */}
-            <div className="mt-3 overflow-hidden rounded-m3-sm border border-outline-variant/35 bg-surface-low">
+            {/* Rolling Pitch Sparkline Canvas (isolated on its own fixed-size GPU layer) */}
+            <div
+              className="mt-3 h-[84px] overflow-hidden rounded-m3-sm border border-outline-variant/35 bg-surface-low"
+              style={{ contain: 'strict' }}
+            >
               <canvas
                 ref={canvasRef}
-                className="block h-[84px] w-full"
+                className="block h-full w-full"
+                style={{ transform: 'translateZ(0)' }}
                 aria-label="Live pitch trace graph"
               />
             </div>
