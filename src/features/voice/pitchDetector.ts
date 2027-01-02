@@ -260,6 +260,20 @@ export function detectPitchYin(
   }
 }
 
+export interface SessionPitchStats {
+  medianHz: number | null
+  p10Hz: number | null
+  p25Hz: number | null
+  p75Hz: number | null
+  p90Hz: number | null
+  iqrSemitones: number | null
+  inTargetPct: number | null
+  belowTargetPct: number | null
+  aboveTargetPct: number | null
+  sampleCount: number
+  fryCount: number
+}
+
 const HIST_MIN_HZ = 60
 const HIST_MAX_HZ = 420
 const HIST_SIZE = HIST_MAX_HZ - HIST_MIN_HZ + 1
@@ -268,7 +282,7 @@ const HIST_SIZE = HIST_MAX_HZ - HIST_MIN_HZ + 1
  * Stateful speech pitch smoother that filters out single-frame consonant clicks,
  * suppresses transient octave spikes, gently smooths intonation contours,
  * flags low vocal fry separately from modal speaking pitch, and accumulates
- * exact full-session Median Hz and In-target % in constant memory until reset().
+ * exact full-session pitch distribution stats in constant memory until reset().
  */
 export class SpeechPitchTracker {
   private lastVoicedAtMs = 0
@@ -297,11 +311,19 @@ export class SpeechPitchTracker {
     return this.smoothedHz
   }
 
-  private getSessionMedianHz(): number | null {
+  /**
+   * Computes an exact linear-interpolated quantile (0..1) directly from the
+   * constant-size integer Hz histogram in O(361) time.
+   */
+  private getQuantileHz(q: number): number | null {
     const n = this.modalSampleCount
     if (n === 0) return null
-    const lowRank = Math.floor((n - 1) / 2)
-    const highRank = Math.floor(n / 2)
+    const clampedQ = Math.max(0, Math.min(1, q))
+    const pos = clampedQ * (n - 1)
+    const lowRank = Math.floor(pos)
+    const highRank = Math.ceil(pos)
+    const frac = pos - lowRank
+
     let cumulative = 0
     let lowHz = -1
     let highHz = -1
@@ -318,33 +340,113 @@ export class SpeechPitchTracker {
       }
     }
     if (lowHz === -1 || highHz === -1) return null
-    return (lowHz + highHz) / 2
+    return lowHz + frac * (highHz - lowHz)
   }
 
-  getStats(minHz: number, maxHz: number): {
-    medianHz: number | null
-    inTargetPct: number | null
-    sampleCount: number
-    fryCount: number
-  } {
+  getStats(minHz: number, maxHz: number): SessionPitchStats {
     const n = this.modalSampleCount
-    const med = this.getSessionMedianHz()
-    let inside = 0
-    if (n > 0) {
-      const loBin = Math.max(0, Math.min(HIST_SIZE - 1, Math.ceil(minHz) - HIST_MIN_HZ))
-      const hiBin = Math.max(0, Math.min(HIST_SIZE - 1, Math.floor(maxHz) - HIST_MIN_HZ))
-      if (loBin <= hiBin) {
-        for (let bin = loBin; bin <= hiBin; bin++) {
-          inside += this.hzHistogram[bin]
-        }
+    if (n === 0) {
+      return {
+        medianHz: null,
+        p10Hz: null,
+        p25Hz: null,
+        p75Hz: null,
+        p90Hz: null,
+        iqrSemitones: null,
+        inTargetPct: null,
+        belowTargetPct: null,
+        aboveTargetPct: null,
+        sampleCount: 0,
+        fryCount: this.fryCount,
       }
     }
+
+    const p10 = this.getQuantileHz(0.1)
+    const p25 = this.getQuantileHz(0.25)
+    const p50 = this.getQuantileHz(0.5)
+    const p75 = this.getQuantileHz(0.75)
+    const p90 = this.getQuantileHz(0.9)
+
+    const loBin = Math.max(0, Math.min(HIST_SIZE, Math.ceil(minHz) - HIST_MIN_HZ))
+    const hiBin = Math.max(-1, Math.min(HIST_SIZE - 1, Math.floor(maxHz) - HIST_MIN_HZ))
+
+    let below = 0
+    let inside = 0
+    let above = 0
+    for (let bin = 0; bin < HIST_SIZE; bin++) {
+      const c = this.hzHistogram[bin]
+      if (c === 0) continue
+      if (bin < loBin) {
+        below += c
+      } else if (bin > hiBin) {
+        above += c
+      } else {
+        inside += c
+      }
+    }
+
+    const iqrSemitones =
+      p25 !== null && p75 !== null && p25 > 0 && p75 >= p25
+        ? Math.round(12 * Math.log2(p75 / p25) * 10) / 10
+        : null
+
     return {
-      medianHz: med !== null ? Math.round(med) : null,
-      inTargetPct: n > 0 ? Math.round((inside / n) * 100) : null,
+      medianHz: p50 !== null ? Math.round(p50) : null,
+      p10Hz: p10 !== null ? Math.round(p10) : null,
+      p25Hz: p25 !== null ? Math.round(p25) : null,
+      p75Hz: p75 !== null ? Math.round(p75) : null,
+      p90Hz: p90 !== null ? Math.round(p90) : null,
+      iqrSemitones,
+      inTargetPct: Math.round((inside / n) * 100),
+      belowTargetPct: Math.round((below / n) * 100),
+      aboveTargetPct: Math.round((above / n) * 100),
       sampleCount: n,
       fryCount: this.fryCount,
     }
+  }
+
+  /**
+   * Produces a lightly Gaussian-smoothed normalized density curve (0..1) across
+   * `[minHz, maxHz]` for rendering the session pitch spread silhouette.
+   */
+  getDensityCurve(minHz: number, maxHz: number, binCount = 70): Float32Array {
+    const out = new Float32Array(binCount)
+    if (this.modalSampleCount === 0 || binCount <= 1 || maxHz <= minHz) {
+      return out
+    }
+
+    const raw = new Float32Array(binCount)
+    const span = maxHz - minHz
+    for (let bin = 0; bin < HIST_SIZE; bin++) {
+      const c = this.hzHistogram[bin]
+      if (c === 0) continue
+      const hz = HIST_MIN_HZ + bin
+      const idx = Math.floor(((hz - minHz) / span) * binCount)
+      const clamped = Math.max(0, Math.min(binCount - 1, idx))
+      raw[clamped] += c
+    }
+
+    // 5-tap Gaussian smooth so the voice distribution forms a clean silhouette without jagged 1-Hz spikes.
+    const kernel = [0.09, 0.22, 0.38, 0.22, 0.09]
+    let maxVal = 0
+    for (let i = 0; i < binCount; i++) {
+      let sum = 0
+      for (let k = -2; k <= 2; k++) {
+        const j = i + k
+        if (j >= 0 && j < binCount) {
+          sum += raw[j] * kernel[k + 2]
+        }
+      }
+      out[i] = sum
+      if (sum > maxVal) maxVal = sum
+    }
+
+    if (maxVal > 0) {
+      for (let i = 0; i < binCount; i++) {
+        out[i] /= maxVal
+      }
+    }
+    return out
   }
 
   push(reading: PitchReading | null, nowMs: number, targetMinHz: number): TrackedPitchFrame {
@@ -427,7 +529,7 @@ export class SpeechPitchTracker {
   private classifyVocalFry(hz: number, targetMinHz: number): boolean {
     if (hz < 105 && targetMinHz >= 125) return true
     if (this.modalSampleCount >= 8) {
-      const modalMed = this.getSessionMedianHz()
+      const modalMed = this.getQuantileHz(0.5)
       if (modalMed !== null) {
         if (modalMed >= 140 && hz < 108 && semitoneDistance(hz, modalMed) >= 5.5) {
           return true

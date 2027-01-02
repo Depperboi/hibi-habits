@@ -13,6 +13,7 @@ import {
   SpeechPitchTracker,
   detectPitchYin,
   hzToNoteInfo,
+  type SessionPitchStats,
 } from './pitchDetector'
 import {
   ROLLING_CAPTURE_WORKLET_NAME,
@@ -39,6 +40,20 @@ const DEFAULT_PITCH_PREFS: PitchPrefs = {
   maxHz: 255,
   toneHz: 200,
   replaySec: 15,
+}
+
+const EMPTY_SESSION_STATS: SessionPitchStats = {
+  medianHz: null,
+  p10Hz: null,
+  p25Hz: null,
+  p75Hz: null,
+  p90Hz: null,
+  iqrSemitones: null,
+  inTargetPct: null,
+  belowTargetPct: null,
+  aboveTargetPct: null,
+  sampleCount: 0,
+  fryCount: 0,
 }
 
 const TRACE_MIN_HZ = 60
@@ -82,6 +97,34 @@ function formatReplaySec(sec: number): string {
   return sec >= 10 ? `${Math.round(sec)}s` : `${sec.toFixed(1)}s`
 }
 
+function describeSpread(semitones: number): string {
+  if (semitones < 1.2) return 'Steady'
+  if (semitones < 2.2) return 'Calm'
+  if (semitones < 4.8) return 'Natural'
+  return 'Dynamic'
+}
+
+function drawCapsule(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  const r = Math.min(height / 2, width / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.lineTo(x + width - r, y)
+  ctx.arcTo(x + width, y, x + width, y + r, r)
+  ctx.lineTo(x + width, y + height - r)
+  ctx.arcTo(x + width, y + height, x + width - r, y + height, r)
+  ctx.lineTo(x + r, y + height)
+  ctx.arcTo(x, y + height, x, y + height - r, r)
+  ctx.lineTo(x, y + r)
+  ctx.arcTo(x, y, x + r, y, r)
+  ctx.closePath()
+}
+
 type MicPermissionState = 'unknown' | 'prompt' | 'granted' | 'denied'
 
 export const PitchMonitorCard = memo(function PitchMonitorCard() {
@@ -98,9 +141,8 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
   } | null>(null)
   const [liveHz, setLiveHz] = useState<number | null>(null)
   const [liveFry, setLiveFry] = useState(false)
-  const [medianHz, setMedianHz] = useState<number | null>(null)
-  const [inTargetPct, setInTargetPct] = useState<number | null>(null)
-  const [sampleCount, setSampleCount] = useState(0)
+  const [sessionStats, setSessionStats] = useState<SessionPitchStats>(EMPTY_SESSION_STATS)
+  const [showSpread, setShowSpread] = useState(true)
 
   // Rolling 15-second in-memory speech replay state
   const [bufferedSec, setBufferedSec] = useState(0)
@@ -111,7 +153,9 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
 
   const cardRef = useRef<HTMLElement | null>(null)
   const isVisibleRef = useRef(true)
+  const showSpreadRef = useRef(showSpread)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const spreadCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const captureNodeRef = useRef<AudioNode | null>(null)
@@ -137,6 +181,10 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     prefsRef.current = prefs
     writeStorageJson(STORAGE_KEYS.voicePitchPrefs, prefs)
   }, [prefs])
+
+  useEffect(() => {
+    showSpreadRef.current = showSpread
+  }, [showSpread])
 
   // Track live microphone permission state so returning from Chrome/Android Settings updates immediately.
   useEffect(() => {
@@ -292,18 +340,212 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     ctx.restore()
   }, [])
 
-  // Redraw target band whenever expanded or range preferences change
-  useEffect(() => {
-    if (expanded) {
-      drawTrace()
+  const drawSpread = useCallback(() => {
+    const canvas = spreadCanvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const cssWidth = canvas.clientWidth || 300
+    const cssHeight = canvas.clientHeight || 64
+    if (canvas.width !== Math.round(cssWidth * dpr) || canvas.height !== Math.round(cssHeight * dpr)) {
+      canvas.width = Math.round(cssWidth * dpr)
+      canvas.height = Math.round(cssHeight * dpr)
     }
-  }, [expanded, prefs.minHz, prefs.maxHz, drawTrace])
+
+    ctx.save()
+    ctx.scale(dpr, dpr)
+    ctx.clearRect(0, 0, cssWidth, cssHeight)
+
+    const { minHz, maxHz } = prefsRef.current
+    const hzToX = (hz: number) => {
+      const clamped = Math.max(TRACE_MIN_HZ, Math.min(TRACE_MAX_HZ, hz))
+      return ((clamped - TRACE_MIN_HZ) / (TRACE_MAX_HZ - TRACE_MIN_HZ)) * cssWidth
+    }
+
+    const xMin = hzToX(minHz)
+    const xMax = hzToX(maxHz)
+    const baselineY = 44
+    const peakHeight = 34
+
+    // Target band vertical highlight
+    ctx.fillStyle = getCssRgba('--m3-primary', 0.13, 'rgba(29, 107, 88, 0.13)')
+    ctx.fillRect(xMin, 0, Math.max(2, xMax - xMin), cssHeight)
+
+    // Dashed target boundary lines
+    ctx.strokeStyle = getCssRgba('--m3-primary', 0.36, 'rgba(29, 107, 88, 0.36)')
+    ctx.lineWidth = 1
+    ctx.setLineDash([3, 3])
+    ctx.beginPath()
+    ctx.moveTo(xMin, 0)
+    ctx.lineTo(xMin, cssHeight)
+    ctx.moveTo(xMax, 0)
+    ctx.lineTo(xMax, cssHeight)
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // Baseline divider between density silhouette and box-and-whisker lane
+    ctx.strokeStyle = getCssRgba('--m3-outline-variant', 0.45, 'rgba(130, 140, 135, 0.45)')
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(0, baselineY)
+    ctx.lineTo(cssWidth, baselineY)
+    ctx.stroke()
+
+    // Subtle target Hz boundary edge labels
+    ctx.fillStyle = getCssRgba('--m3-on-surface-variant', 0.65, 'rgba(110, 120, 115, 0.65)')
+    ctx.font = '600 9px system-ui, -apple-system, sans-serif'
+    ctx.fillText(`${minHz}`, Math.max(3, xMin - 20), 10)
+    ctx.fillText(`${maxHz}`, Math.min(cssWidth - 22, xMax + 3), 10)
+
+    const stats = trackerRef.current.getStats(minHz, maxHz)
+    if (stats.sampleCount >= 4) {
+      const bins = 70
+      const curve = trackerRef.current.getDensityCurve(TRACE_MIN_HZ, TRACE_MAX_HZ, bins)
+      const primaryRgb = getCssRgb('--m3-primary', '#1d6b58')
+      const primaryFill = getCssRgba('--m3-primary', 0.32, 'rgba(29, 107, 88, 0.32)')
+      const tertiaryStroke = getCssRgba('--m3-tertiary', 0.9, 'rgba(148, 86, 35, 0.9)')
+      const tertiaryFill = getCssRgba('--m3-tertiary', 0.3, 'rgba(148, 86, 35, 0.3)')
+
+      const buildCurvePath = (closeToBaseline: boolean) => {
+        ctx.beginPath()
+        const firstX = (0.5 / bins) * cssWidth
+        const firstY = baselineY - curve[0] * peakHeight
+        if (closeToBaseline) {
+          ctx.moveTo(0, baselineY)
+          ctx.lineTo(firstX, firstY)
+        } else {
+          ctx.moveTo(firstX, firstY)
+        }
+        for (let i = 1; i < bins; i++) {
+          const prevX = ((i - 0.5) / bins) * cssWidth
+          const prevY = baselineY - curve[i - 1] * peakHeight
+          const currX = ((i + 0.5) / bins) * cssWidth
+          const currY = baselineY - curve[i] * peakHeight
+          const midX = (prevX + currX) / 2
+          const midY = (prevY + currY) / 2
+          ctx.quadraticCurveTo(prevX, prevY, midX, midY)
+        }
+        const lastX = ((bins - 0.5) / bins) * cssWidth
+        const lastY = baselineY - curve[bins - 1] * peakHeight
+        ctx.lineTo(lastX, lastY)
+        if (closeToBaseline) {
+          ctx.lineTo(cssWidth, baselineY)
+          ctx.closePath()
+        }
+      }
+
+      // Draw outside-target distribution tails in tertiary color
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(0, 0, xMin, baselineY + 1)
+      ctx.rect(xMax, 0, cssWidth - xMax, baselineY + 1)
+      ctx.clip()
+      buildCurvePath(true)
+      ctx.fillStyle = tertiaryFill
+      ctx.fill()
+      buildCurvePath(false)
+      ctx.strokeStyle = tertiaryStroke
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+      ctx.restore()
+
+      // Draw inside-target distribution body in primary color
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(xMin, 0, Math.max(0, xMax - xMin), baselineY + 1)
+      ctx.clip()
+      buildCurvePath(true)
+      ctx.fillStyle = primaryFill
+      ctx.fill()
+      buildCurvePath(false)
+      ctx.strokeStyle = primaryRgb
+      ctx.lineWidth = 1.8
+      ctx.stroke()
+      ctx.restore()
+
+      // Median vertical guide rising gently through the distribution peak
+      if (stats.medianHz !== null) {
+        const xMed = hzToX(stats.medianHz)
+        ctx.strokeStyle = getCssRgba('--m3-on-surface', 0.42, 'rgba(220, 230, 225, 0.42)')
+        ctx.lineWidth = 1
+        ctx.setLineDash([2, 2])
+        ctx.beginPath()
+        ctx.moveTo(xMed, 8)
+        ctx.lineTo(xMed, baselineY)
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
+
+      // Box-and-whisker lane (P10-P90 whisker, P25-P75 IQR capsule, P50 median tick)
+      const boxCenterY = 54
+      if (stats.p10Hz !== null && stats.p90Hz !== null) {
+        const x10 = hzToX(stats.p10Hz)
+        const x90 = hzToX(stats.p90Hz)
+        ctx.strokeStyle = getCssRgba('--m3-on-surface-variant', 0.65, 'rgba(160, 175, 170, 0.65)')
+        ctx.lineWidth = 1.5
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        ctx.moveTo(x10, boxCenterY)
+        ctx.lineTo(x90, boxCenterY)
+        ctx.moveTo(x10, boxCenterY - 3)
+        ctx.lineTo(x10, boxCenterY + 3)
+        ctx.moveTo(x90, boxCenterY - 3)
+        ctx.lineTo(x90, boxCenterY + 3)
+        ctx.stroke()
+      }
+
+      if (stats.p25Hz !== null && stats.p75Hz !== null) {
+        const rawX25 = hzToX(stats.p25Hz)
+        const rawX75 = hzToX(stats.p75Hz)
+        const boxW = Math.max(7, rawX75 - rawX25)
+        const boxX = rawX75 - rawX25 < 7 ? (rawX25 + rawX75) / 2 - boxW / 2 : rawX25
+        const boxH = 9
+        const midHz = (stats.p25Hz + stats.p75Hz) / 2
+        const iqrInBand = midHz >= minHz && midHz <= maxHz
+
+        drawCapsule(ctx, boxX, boxCenterY - boxH / 2, boxW, boxH)
+        ctx.fillStyle = iqrInBand ? primaryRgb : tertiaryStroke
+        ctx.fill()
+      }
+
+      if (stats.medianHz !== null) {
+        const xMed = hzToX(stats.medianHz)
+        ctx.strokeStyle = getCssRgb('--m3-surface-lowest', '#0a0e0c')
+        ctx.lineWidth = 2.4
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        ctx.moveTo(xMed, boxCenterY - 3.5)
+        ctx.lineTo(xMed, boxCenterY + 3.5)
+        ctx.stroke()
+      }
+    }
+
+    ctx.restore()
+  }, [])
+
+  // Redraw trace & spread canvases whenever expanded, spread visibility, range prefs, or theme palette changes
+  useEffect(() => {
+    if (!expanded) return
+    drawTrace()
+    if (showSpread) {
+      drawSpread()
+    }
+    if (typeof MutationObserver === 'undefined') return
+    const observer = new MutationObserver(() => {
+      drawTrace()
+      if (showSpreadRef.current) drawSpread()
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-palette'],
+    })
+    return () => observer.disconnect()
+  }, [expanded, showSpread, prefs.minHz, prefs.maxHz, drawTrace, drawSpread])
 
   const syncTrackerStats = useCallback(() => {
-    const stats = trackerRef.current.getStats(prefsRef.current.minHz, prefsRef.current.maxHz)
-    setMedianHz(stats.medianHz)
-    setInTargetPct(stats.inTargetPct)
-    setSampleCount(stats.sampleCount + stats.fryCount)
+    setSessionStats(trackerRef.current.getStats(prefsRef.current.minHz, prefsRef.current.maxHz))
   }, [])
 
   const syncReplayPreview = useCallback((windowSec?: ReplayWindowSec) => {
@@ -329,6 +571,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         isVisibleRef.current = visible
         if (visible && wasHidden) {
           drawTrace()
+          if (showSpreadRef.current) drawSpread()
           syncTrackerStats()
           syncReplayPreview()
         }
@@ -337,7 +580,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [drawTrace, syncReplayPreview, syncTrackerStats])
+  }, [drawSpread, drawTrace, syncReplayPreview, syncTrackerStats])
 
   const stopReplay = useCallback(() => {
     const active = replayNodesRef.current
@@ -403,7 +646,8 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     syncTrackerStats()
     syncReplayPreview()
     drawTrace()
-  }, [drawTrace, syncReplayPreview, syncTrackerStats])
+    if (showSpreadRef.current) drawSpread()
+  }, [drawSpread, drawTrace, syncReplayPreview, syncTrackerStats])
 
   const stopTone = useCallback(() => {
     const active = toneNodesRef.current
@@ -592,6 +836,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
       let lastUiUpdate = 0
       let lastTracePush = 0
       let lastReplayUiUpdate = 0
+      let lastSpreadDraw = 0
 
       const tick = (timestamp: number) => {
         if (!audioCtxRef.current) return
@@ -627,6 +872,11 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
             setLiveHz(frame.hz)
             setLiveFry(frame.isVocalFry)
             syncTrackerStats()
+          }
+
+          if (isVisible && showSpreadRef.current && timestamp - lastSpreadDraw >= 320) {
+            lastSpreadDraw = timestamp
+            drawSpread()
           }
         } else {
           if (timestamp - lastTracePush >= 65) {
@@ -706,7 +956,15 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         })
       }
     }
-  }, [attachRollingCapture, drawTrace, stopListening, stopReplay, syncReplayPreview, syncTrackerStats])
+  }, [
+    attachRollingCapture,
+    drawSpread,
+    drawTrace,
+    stopListening,
+    stopReplay,
+    syncReplayPreview,
+    syncTrackerStats,
+  ])
 
   const startReplay = useCallback(
     (startRatio = 0) => {
@@ -842,14 +1100,13 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
     rollingBufferRef.current.clear()
     trackerRef.current.reset()
     tracePointsRef.current = []
-    setMedianHz(null)
-    setInTargetPct(null)
-    setSampleCount(0)
+    setSessionStats(EMPTY_SESSION_STATS)
     setLiveFry(false)
     setBufferedSec(0)
     setReplayDurationSec(0)
     setReplayWaveform(EMPTY_WAVEFORM)
     drawTrace()
+    if (showSpreadRef.current) drawSpread()
   }
 
   const updateRange = (minHz: number, maxHz: number, toneHz?: number) => {
@@ -860,10 +1117,7 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
         ? Math.max(80, Math.min(340, Math.round(toneHz)))
         : Math.round((safeMin + safeMax) / 2)
     setPrefs((prev) => ({ ...prev, minHz: safeMin, maxHz: safeMax, toneHz: safeTone }))
-    const stats = trackerRef.current.getStats(safeMin, safeMax)
-    setMedianHz(stats.medianHz)
-    setInTargetPct(stats.inTargetPct)
-    setSampleCount(stats.sampleCount + stats.fryCount)
+    setSessionStats(trackerRef.current.getStats(safeMin, safeMax))
   }
 
   const noteInfo = liveHz !== null ? hzToNoteInfo(liveHz) : null
@@ -1088,33 +1342,119 @@ export const PitchMonitorCard = memo(function PitchMonitorCard() {
               />
             </div>
 
-            {/* Rolling Session Pitch Stats */}
+            {/* Full-Session Pitch Stats */}
             <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-on-surface-variant">
               <div className="flex items-center gap-3 tabular-nums">
                 <span>
                   Median:{' '}
                   <strong className="text-on-surface">
-                    {medianHz !== null ? `${medianHz} Hz` : '—'}
+                    {sessionStats.medianHz !== null ? `${sessionStats.medianHz} Hz` : '—'}
                   </strong>
                 </span>
                 <span>
                   In target:{' '}
                   <strong className="text-primary">
-                    {inTargetPct !== null ? `${inTargetPct}%` : '—'}
+                    {sessionStats.inTargetPct !== null ? `${sessionStats.inTargetPct}%` : '—'}
                   </strong>
                 </span>
               </div>
-              {(sampleCount > 0 || bufferedSec >= 0.4) && (
+              <div className="flex items-center gap-1.5">
                 <button
+                  id="voice-pitch-spread-toggle"
                   type="button"
-                  onClick={handleResetSessionStats}
-                  className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2 py-0.5 text-[11px] font-semibold text-on-surface-variant active:opacity-80"
+                  aria-pressed={showSpread}
+                  onClick={() => setShowSpread((prev) => !prev)}
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold active:bg-surface-high ${
+                    showSpread
+                      ? 'bg-secondary-container text-on-secondary-container'
+                      : 'bg-surface-container text-on-surface-variant'
+                  }`}
                 >
-                  <ResetIcon size={12} />
-                  <span>Clear</span>
+                  Spread
                 </button>
-              )}
+                {(sessionStats.sampleCount + sessionStats.fryCount > 0 || bufferedSec >= 0.4) && (
+                  <button
+                    type="button"
+                    onClick={handleResetSessionStats}
+                    className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2 py-0.5 text-[11px] font-semibold text-on-surface-variant active:bg-surface-high"
+                  >
+                    <ResetIcon size={12} />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Session Pitch Spread: Middle 50% (25th-75th), Density Silhouette & 10th-90th Whisker */}
+            {showSpread && (
+              <div className="mt-3 space-y-2 border-t border-outline-variant/35 pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                    <span className="text-[11px] font-medium text-on-surface-variant">
+                      Middle 50%:
+                    </span>
+                    <strong
+                      id="voice-pitch-iqr"
+                      className="text-xs font-semibold text-on-surface"
+                    >
+                      {sessionStats.p25Hz !== null && sessionStats.p75Hz !== null
+                        ? `${sessionStats.p25Hz}–${sessionStats.p75Hz} Hz`
+                        : '—'}
+                    </strong>
+                    {sessionStats.sampleCount >= 16 && sessionStats.iqrSemitones !== null && (
+                      <span className="rounded-full bg-surface-container px-2 py-0.5 text-[10px] font-semibold text-on-surface-variant">
+                        {sessionStats.iqrSemitones.toFixed(1)} st ·{' '}
+                        {describeSpread(sessionStats.iqrSemitones)}
+                      </span>
+                    )}
+                  </div>
+
+                  {sessionStats.sampleCount >= 4 &&
+                    ((sessionStats.belowTargetPct ?? 0) > 0 ||
+                      (sessionStats.aboveTargetPct ?? 0) > 0) && (
+                      <div className="flex items-center gap-2 text-[10px] font-semibold text-tertiary tabular-nums">
+                        {(sessionStats.belowTargetPct ?? 0) > 0 && (
+                          <span>↓ {sessionStats.belowTargetPct}%</span>
+                        )}
+                        {(sessionStats.aboveTargetPct ?? 0) > 0 && (
+                          <span>↑ {sessionStats.aboveTargetPct}%</span>
+                        )}
+                      </div>
+                    )}
+                </div>
+
+                <div
+                  className="relative h-[64px] overflow-hidden rounded-m3-sm border border-outline-variant/35 bg-surface-low"
+                  style={{ contain: 'strict' }}
+                >
+                  <canvas
+                    ref={spreadCanvasRef}
+                    className="block h-full w-full"
+                    style={{ transform: 'translateZ(0)' }}
+                    aria-label="Session pitch distribution and 25th to 75th percentile spread"
+                  />
+                  {sessionStats.sampleCount < 4 && (
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-on-surface-variant/75">
+                      Speak to map your middle 50% spread
+                    </span>
+                  )}
+                </div>
+
+                {sessionStats.sampleCount >= 4 &&
+                  sessionStats.p25Hz !== null &&
+                  sessionStats.p75Hz !== null && (
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-on-surface-variant tabular-nums">
+                      <span>25th: {sessionStats.p25Hz} Hz</span>
+                      {sessionStats.p10Hz !== null && sessionStats.p90Hz !== null && (
+                        <span>
+                          80% core: {sessionStats.p10Hz}–{sessionStats.p90Hz} Hz
+                        </span>
+                      )}
+                      <span>75th: {sessionStats.p75Hz} Hz</span>
+                    </div>
+                  )}
+              </div>
+            )}
           </div>
 
           {/* Primary Controls: Start/Stop Mic & Reference Pitch Tone */}
